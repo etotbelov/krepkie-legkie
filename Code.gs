@@ -230,11 +230,18 @@ function write_(name, data, cols, textCols) {
   if (data.length) sh.getRange(2, 1, data.length, cols).setValues(data);
 }
 
+// Разделитель аргументов формул зависит от языка таблицы: в русской это «;».
+function sep_() {
+  var loc = String(SpreadsheetApp.getActive().getSpreadsheetLocale() || 'en');
+  return /^(en|ja|zh|ko|th|he|iw|hi|ms|fil|tl|ar|ur)/.test(loc) ? ',' : ';';
+}
+
 function save_(s) {
+  var d = sep_();
   write_(SH.stock, s.products.map(function (p, i) {
     var r = i + 2;
     return ['=Товары!A' + r, '=Товары!F' + r, p.dom, p.off, '=C' + r + '+D' + r,
-      '=SUMIFS(Позиции!C:C,Позиции!B:B,A' + r + ',Позиции!E:E,"активна")', '=E' + r + '-F' + r];
+      '=SUMIFS(Позиции!C:C' + d + 'Позиции!B:B' + d + 'A' + r + d + 'Позиции!E:E' + d + '"активна")', '=E' + r + '-F' + r];
   }), 7);
   write_(SH.orders, s.orders.map(function (o) { return [o.id, o.d, o.name, o.st, o.wh, o.cm]; }), 6, [2]);
   var items = [];
