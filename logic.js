@@ -16,6 +16,12 @@ var KL = (function () {
     return t || String(n || '');
   }
 
+  // Полное имя для броней и учёта: бренд, линейка (кроме «Моно вкусы»), вкус, вес
+  function fullName(p) {
+    var l = String(p.l || '').trim(); if (/^моно/i.test(l)) l = '';
+    return [p.br, l, shortTitle(p.n, p.br, p.l), p.w ? p.w + ' г' : ''].filter(function (x) { return String(x || '').trim(); }).join(' ');
+  }
+
   // Категории вкусов: если в таблице «Вкус-группа» пусто, определяются по названию и описанию.
   var FLAV = [
     ['Ягоды', /малин|клубни|земляни|черни|ежевик|смородин|клюкв|крыжов|вишн|бузин|облепих|барбарис|ягод|асаи|морс|berry|гренадин|grenadine/],
@@ -208,5 +214,5 @@ var KL = (function () {
     try { return f(s, a, now); } catch (e) { return err(String(e && e.message || e)); }
   }
 
-  return { run: run, shortTitle: shortTitle, strengthOf: strengthOf, findByScan: findByScan, index: index, STRENGTHS: STRENGTHS, flavorGroups: flavorGroups, FLAVORS: FLAV.map(function (x) { return x[0]; }), ADMIN: ADMIN, WRITE: WRITE, WH: WH, STATUSES: STATUSES };
+  return { run: run, shortTitle: shortTitle, fullName: fullName, strengthOf: strengthOf, findByScan: findByScan, index: index, STRENGTHS: STRENGTHS, flavorGroups: flavorGroups, FLAVORS: FLAV.map(function (x) { return x[0]; }), ADMIN: ADMIN, WRITE: WRITE, WH: WH, STATUSES: STATUSES };
 })();

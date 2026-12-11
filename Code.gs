@@ -16,6 +16,12 @@ var KL = (function () {
     return t || String(n || '');
   }
 
+  // Полное имя для броней и учёта: бренд, линейка (кроме «Моно вкусы»), вкус, вес
+  function fullName(p) {
+    var l = String(p.l || '').trim(); if (/^моно/i.test(l)) l = '';
+    return [p.br, l, shortTitle(p.n, p.br, p.l), p.w ? p.w + ' г' : ''].filter(function (x) { return String(x || '').trim(); }).join(' ');
+  }
+
   // Категории вкусов: если в таблице «Вкус-группа» пусто, определяются по названию и описанию.
   var FLAV = [
     ['Ягоды', /малин|клубни|земляни|черни|ежевик|смородин|клюкв|крыжов|вишн|бузин|облепих|барбарис|ягод|асаи|морс|berry|гренадин|grenadine/],
@@ -208,7 +214,7 @@ var KL = (function () {
     try { return f(s, a, now); } catch (e) { return err(String(e && e.message || e)); }
   }
 
-  return { run: run, shortTitle: shortTitle, strengthOf: strengthOf, findByScan: findByScan, index: index, STRENGTHS: STRENGTHS, flavorGroups: flavorGroups, FLAVORS: FLAV.map(function (x) { return x[0]; }), ADMIN: ADMIN, WRITE: WRITE, WH: WH, STATUSES: STATUSES };
+  return { run: run, shortTitle: shortTitle, fullName: fullName, strengthOf: strengthOf, findByScan: findByScan, index: index, STRENGTHS: STRENGTHS, flavorGroups: flavorGroups, FLAVORS: FLAV.map(function (x) { return x[0]; }), ADMIN: ADMIN, WRITE: WRITE, WH: WH, STATUSES: STATUSES };
 })();
 
 // ===== Google Apps Script: веб-API над таблицей =====
@@ -279,10 +285,10 @@ function save_(s) {
   }), 7);
   var px = {}; s.products.forEach(function (p) { px[p.c] = p; });
   var sostav = function (o) { return o.items.filter(function (it) { return o.st === 'Отменена' || it.st !== 'отменена'; }).map(function (it) {
-    var p = px[it.c] || {}; return (p.br || '') + ' ' + KL.shortTitle(p.n, p.br, p.l) + ' ' + (p.w || '') + ' г × ' + it.q + (it.u ? ' [' + it.u.split(' ').join(', ') + ']' : ''); }).join('\n'); };
+    return KL.fullName(px[it.c] || { n: it.c }) + ' × ' + it.q + (it.u ? ' [' + it.u.split(' ').join(', ') + ']' : ''); }).join('\n'); };
   write_(SH.orders, s.orders.map(function (o) { return [o.id, o.d, o.name, o.st, o.wh, o.cm, sostav(o)]; }), 7, [2]);
   var items = [];
-  s.orders.forEach(function (o) { o.items.forEach(function (it) { var p = px[it.c] || {}; items.push([o.id, it.c, it.q, it.iss, it.st, it.u || '', (p.br || '') + ' ' + KL.shortTitle(p.n, p.br, p.l) + ' ' + (p.w || '') + ' г']); }); });
+  s.orders.forEach(function (o) { o.items.forEach(function (it) { items.push([o.id, it.c, it.q, it.iss, it.st, it.u || '', KL.fullName(px[it.c] || { n: it.c })]); }); });
   write_(SH.items, items, 7, [2, 6]);
   var add = s.journal.slice(s._j0).map(function (j) { return [j.d, j.c, j.wh, j.t, j.q, j.id, j.cm]; });
   if (add.length) {
@@ -300,7 +306,7 @@ function notify_(s, id) {
   try {
     var o = s.orders.filter(function (x) { return x.id === id; })[0], idx = {}, sum = 0;
     s.products.forEach(function (p) { idx[p.c] = p; });
-    var lines = o.items.map(function (it) { var p = idx[it.c] || {}; sum += it.q * (p.p || 0); return '• ' + (p.br || '') + ' ' + KL.shortTitle(p.n, p.br, p.l) + ' × ' + it.q; });
+    var lines = o.items.map(function (it) { var p = idx[it.c] || {}; sum += it.q * (p.p || 0); return '• ' + KL.fullName(p.n ? p : { n: it.c }) + ' × ' + it.q; });
     var text = 'Новая бронь №' + id + ' от ' + o.name + '\n' + lines.join('\n') + '\nИтого: ' + sum + ' ₽' + (o.cm ? '\nКомментарий: ' + o.cm : '');
     UrlFetchApp.fetch('https://api.telegram.org/bot' + token + '/sendMessage', { method: 'post', payload: { chat_id: chat, text: text }, muteHttpExceptions: true });
   } catch (e) {}

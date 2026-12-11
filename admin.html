@@ -104,7 +104,6 @@ tr:last-child td{border-bottom:0}
 
 <script src="config.js"></script>
 <script src="logic.js"></script>
-<script src="seed.js"></script>
 <script src="api.js"></script>
 <script>
 {
@@ -115,6 +114,9 @@ const fmt = n => Math.round(n).toLocaleString('ru-RU');
 const SC = { 'Новая': '#ff5a3c', 'Собрана': '#d99a00', 'Передана': '#1f8a4c', 'Отменена': '#8a8190' };
 const WH = KL.WH;
 let S = { products: [], orders: [], journal: [] }, idx = {}, open = null, picked = {}, pickedU = {}, showAll = {};
+// Отсканированное при сборке хранится в браузере, чтобы пережить перезагрузку до выдачи
+try { ({ picked = {}, pickedU = {} } = JSON.parse(KLAPI.store('kl-picked') || '{}')); } catch (e) {}
+const savePicked = () => KLAPI.store('kl-picked', JSON.stringify({ picked, pickedU }));
 const find = v => KL.findByScan(S.products, idx, v);
 const isUnit = (v, p) => v !== p.c && v !== p.b;
 
@@ -141,7 +143,7 @@ async function refresh(what) {
   }
   return true;
 }
-const pName = c => { const p = idx[c]; return p ? `${p.br} ${p.t} ${p.w} г` : c; };
+const pName = c => { const p = idx[c]; return p ? KL.fullName(p) : c; };
 const orderSum = o => o.items.filter(i => i.st !== 'отменена').reduce((a, i) => a + i.q * (idx[i.c]?.p || 0), 0);
 const orderN = o => o.items.filter(i => i.st !== 'отменена').reduce((a, i) => a + i.q, 0);
 
@@ -184,7 +186,7 @@ function drawer() {
 }
 async function setStatus(id, to, wh) {
   const o = S.orders.find(x => String(x.id) === String(id)); if (!o) return;
-  const go = async () => { const r = await api('setStatus', { id, status: to, wh, units: to === 'Передана' ? (pickedU[id] || []) : undefined }); if (r.ok) { toast(`№ ${id}: ${to}`); await refresh(); viewOrders(); drawer(); } };
+  const go = async () => { const r = await api('setStatus', { id, status: to, wh, units: to === 'Передана' ? (pickedU[id] || []) : undefined }); if (r.ok) { if (to === 'Передана' || to === 'Отменена') { delete picked[id]; delete pickedU[id]; savePicked(); } toast(`№ ${id}: ${to}`); await refresh(); viewOrders(); drawer(); } };
   if (to === 'Передана') ask(`<h2>Списать бронь № ${id}?</h2><p>${orderN(o)} шт на ${rub(orderSum(o))} спишутся со склада «${E(wh)}». Если там не хватит, остаток возьмётся с другого склада.</p>`, go, 'Списать');
   else if (to === 'Отменена') ask(`<h2>Отменить бронь № ${id}?</h2><p>Товары вернутся в доступные.</p>`, go, 'Отменить бронь');
   else go();
@@ -197,6 +199,7 @@ function onPick(v) {
   if (!it) { $('pickMsg').innerHTML = `<span class="neg">${E(pName(p.c))} нет в этой брони</span>`; return; }
   if (isUnit(v, p)) { if (pu.includes(v)) { $('pickMsg').innerHTML = `<span class="neg">Этот экземпляр уже отсканирован</span>`; return; } pu.push(v); }
   pk[p.c] = (pk[p.c] || 0) + 1;
+  savePicked();
   drawer();
   const extra = pk[p.c] > it.q;
   const done = o.items.filter(i => i.st === 'активна').every(i => (pk[i.c] || 0) >= i.q);
@@ -214,13 +217,13 @@ function viewStock() {
     <div class="tile"><div>Без штрихкода</div><b>${fmt(P.filter(p => !p.b).length)}</b></div></div>
     <div class="row"><input class="in" id="sq" type="search" placeholder="Поиск по названию, коду, штрихкоду" style="flex:1;min-width:220px">
     <select class="in" id="sf"><option value="">Все</option><option value="in">Есть в наличии</option><option value="zero">Нет в наличии</option><option value="nob">Без штрихкода</option><option value="neg">Минусовые</option></select></div>
-    <div class="scroll" style="max-height:70vh"><table><thead><tr><th>Товар</th><th>Штрихкод</th><th class="n">Цена</th><th class="n">Дом</th><th class="n">Офис</th><th class="n">В брони</th><th class="n">Доступно</th><th class="n">Сумма</th></tr></thead><tbody id="sb"></tbody></table></div>`;
+    <div class="scroll" style="max-height:70vh"><table><thead><tr><th>Товар</th><th>Внешний код</th><th class="n">Цена</th><th class="n">Дом</th><th class="n">Офис</th><th class="n">В брони</th><th class="n">Доступно</th><th class="n">Сумма</th></tr></thead><tbody id="sb"></tbody></table></div>`;
   const draw = () => {
     const q = $('sq').value.trim().toLowerCase(), f = $('sf').value;
     const r = P.filter(p => (!q || (p.n + ' ' + p.c + ' ' + p.b).toLowerCase().includes(q)) &&
       (!f || (f === 'in' && p.dom + p.off > 0) || (f === 'zero' && p.dom + p.off <= 0) || (f === 'nob' && !p.b) || (f === 'neg' && (p.dom < 0 || p.off < 0))));
     const c = v => `<td class="n${v < 0 ? ' neg' : ''}">${v}</td>`;
-    $('sb').innerHTML = r.map(p => `<tr><td>${E(p.br)} ${E(p.t)} <span class="code">${E(p.w)} г · ${E(p.c)}</span></td><td class="code">${E(p.b) || '—'}</td><td class="n">${rub(p.p)}</td>
+    $('sb').innerHTML = r.map(p => `<tr><td>${E(KL.fullName(p))} <span class="code">${E(p.c)}</span></td><td class="code">${E(p.b) || '—'}</td><td class="n">${rub(p.p)}</td>
       ${c(p.dom)}${c(p.off)}<td class="n">${p.res || ''}</td>${c(p.dom + p.off - p.res)}<td class="n">${rub((p.dom + p.off) * p.p)}</td></tr>`).join('') || '<tr><td colspan="8" class="note">Ничего не найдено</td></tr>';
   };
   $('sq').oninput = draw; $('sf').onchange = draw; draw();
@@ -347,7 +350,7 @@ document.addEventListener('drop', e => { const col = e.target.closest?.('.col');
   const id = e.dataTransfer.getData('text/plain'), o = S.orders.find(x => String(x.id) === id); if (o && o.st !== col.dataset.st) { open = id; setStatus(id, col.dataset.st, o.wh || $('defWh').value); } });
 window.addEventListener('hashchange', route);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && (location.hash || '#orders') === '#orders' && !$('modal').classList.contains('on')) route(); });
-$('right').innerHTML = KLAPI.demo ? 'Демо-режим <button type="button" id="reset">Сбросить демо</button> <a href="index.html" style="color:#fff">Каталог</a>' : '<button type="button" id="logout">Выйти</button>';
+$('right').innerHTML = KLAPI.demo ? 'Демо-режим <button type="button" id="reset">Сбросить демо</button> <a href="index.html" style="color:#fff">Сайт</a>' : '<a href="index.html" style="color:#fff">Сайт</a> <button type="button" id="logout">Выйти</button>';
 if (!KLAPI.demo && !KLAPI.hasKey()) login(); else route();
 }
 </script>

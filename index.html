@@ -381,7 +381,7 @@ function cartView(msg, short) {
   const u = TG?.initDataUnsafe?.user, tgName = u ? [u.first_name, u.last_name].filter(Boolean).join(' ') : '';
   const prevName = $('name')?.value, prevCm = $('cm')?.value, calcOpen = $('calcDet')?.open;
   $('panel').innerHTML = `<div class="grab"></div><div class="ph"><h2 id="sheetT">Твоя бронь</h2><button class="x" type="button" data-close aria-label="Закрыть">×</button></div>
-    ${ids.map(c => { const p = byC[c]; return `<div class="ln"><div><div class="nm">${E(p.br)} ${E(p.t)}</div><div class="ds">${E(p.w)} г · ${rub(p.p)}</div>
+    ${ids.map(c => { const p = byC[c]; return `<div class="ln"><div><div class="nm">${E(p.br)}${lineKey(p.l) ? ' ' + E(p.l) : ''} ${E(p.t)}</div><div class="ds">${E(p.w)} г · ${rub(p.p)}</div>
       ${c in sh ? `<div class="warn">Осталось ${sh[c]}</div>` : ''}</div>${ctl(p)}</div>`; }).join('')}
     <div class="tot"><span>Итого · ${cartGrams()} г</span><span>${rub(sum)}</span></div>
     <details id="calcDet"${calcOpen ? ' open' : ''} style="margin-bottom:6px"><summary class="lnk" style="cursor:pointer">Хватит ли на компанию? Посчитать</summary><div class="calc" id="calcCart" style="margin-top:10px">${calcHTML()}</div></details>
@@ -394,7 +394,7 @@ function cartView(msg, short) {
 function doneView(id, items) {
   TG?.MainButton?.hide();
   $('panel').innerHTML = `<div class="done"><div class="grab"></div><p>Бронь оформлена. Назови этот номер при получении:</p><div class="num">№ ${E(id)}</div>
-    <p class="ds">${items.map(([p, n]) => E(p.br + ' ' + p.t + ' ' + p.w + ' г') + ' × ' + n).join('<br>')}</p>
+    <p class="ds">${items.map(([p, n]) => E([p.br, lineKey(p.l), p.t, p.w + ' г'].filter(Boolean).join(' ')) + ' × ' + n).join('<br>')}</p>
     <button class="btn pri" style="width:100%" type="button" data-close>Готово</button></div>`;
   sheetMode = 'd';
   try { TG?.HapticFeedback?.notificationOccurred('success'); } catch (e) {}
