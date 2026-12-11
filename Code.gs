@@ -9,7 +9,7 @@ var KL = (function () {
 
   // «Кальянная смесь Chabacco Medium Apple Jack 50г (…)» → «Apple Jack»
   function shortTitle(n, br, l) {
-    var t = String(n || '').replace(/^Кальянная смесь\s*/i, '').replace(/\([^)]*\)/g, ' ').replace(/\d+\s*г(?=[\s)]|$)/g, ' ');
+    var t = String(n || '').replace(/^Кальянная смесь\s*/i, '').replace(/\([^)]*\)/g, ' ').replace(/\d+\s*г(?=[\s)]|$)/g, ' ').replace(/(^|\s)МРК(?=\s|$)/g, ' ');
     if (br) t = t.replace(new RegExp('^\\s*' + esc(br) + '\\s*', 'i'), '');
     if (l) String(l).split(/\s+/).forEach(function (w) { if (w) t = t.replace(new RegExp('(^|\\s)' + esc(w) + '(?=\\s|$)', 'i'), ' '); });
     t = t.replace(/\s+/g, ' ').trim();
@@ -83,7 +83,7 @@ var KL = (function () {
       var r = reserved(s);
       return { ok: true, products: s.products.filter(function (p) { return p.show !== false; }).map(function (p) {
         return { c: p.c, br: p.br, l: p.l, w: p.w, t: shortTitle(p.n, p.br, p.l), f: p.f, p: p.p, s: strengthOf(p), g: flavorGroups(p), ph: p.ph, a: Math.max(0, avail(p, r)) };
-      }) };
+      }), mixes: s.mixes || [] };
     },
 
     reserve: function (s, a, now) {
@@ -217,7 +217,7 @@ var KL = (function () {
 // Необязательно: BOT_TOKEN и OWNER_CHAT_ID, чтобы получать брони в Telegram.
 // Развернуть → Новое развертывание → Веб-приложение, «Выполнять как: я», «Доступ: все».
 
-var SH = { products: 'Товары', stock: 'Остатки', orders: 'Брони', items: 'Позиции', journal: 'Журнал' };
+var SH = { products: 'Товары', stock: 'Остатки', orders: 'Брони', items: 'Позиции', journal: 'Журнал', mixes: 'Миксы' };
 
 function num_(v) { var n = parseFloat(String(v).replace(/\s/g, '').replace(',', '.')); return isFinite(n) ? n : 0; }
 function sheet_(name) { var s = SpreadsheetApp.getActive().getSheetByName(name); if (!s) throw new Error('Нет листа ' + name); return s; }
@@ -242,7 +242,19 @@ function load_(withJournal) {
     o.items.push({ c: String(r[1]).trim(), q: num_(r[2]), iss: num_(r[3]), st: r[4], u: String(r[5] || '') });
   });
   var journal = withJournal ? rows_(SH.journal).map(function (r) { return { d: r[0], c: r[1], wh: r[2], t: r[3], q: num_(r[4]), id: r[5], cm: r[6] }; }) : [];
-  return { products: products, orders: orders, seq: seq, journal: journal, _j0: journal.length };
+  return { products: products, orders: orders, seq: seq, journal: journal, _j0: journal.length, mixes: mixes_() };
+}
+
+// Лист «Миксы»: строка с названием начинает микс, следующие строки без названия добавляют к нему вкусы.
+function mixes_() {
+  var sh = SpreadsheetApp.getActive().getSheetByName(SH.mixes); if (!sh) return [];
+  var v = sh.getDataRange().getDisplayValues(); v.shift();
+  var out = [], m = null;
+  v.forEach(function (r) {
+    if (String(r[0]).trim()) { m = { n: String(r[0]).trim(), s: String(r[1]).trim(), d: String(r[2]).trim(), parts: [], off: String(r[7]).trim().toLowerCase() === 'нет' }; out.push(m); }
+    if (m && String(r[5]).trim()) m.parts.push({ br: String(r[3]).trim(), l: String(r[4]).trim(), t: String(r[5]).trim(), pct: num_(r[6]) });
+  });
+  return out.filter(function (x) { return !x.off && x.parts.length; });
 }
 
 function write_(name, data, cols, textCols) {
@@ -270,8 +282,8 @@ function save_(s) {
     var p = px[it.c] || {}; return (p.br || '') + ' ' + KL.shortTitle(p.n, p.br, p.l) + ' ' + (p.w || '') + ' г × ' + it.q + (it.u ? ' [' + it.u.split(' ').join(', ') + ']' : ''); }).join('\n'); };
   write_(SH.orders, s.orders.map(function (o) { return [o.id, o.d, o.name, o.st, o.wh, o.cm, sostav(o)]; }), 7, [2]);
   var items = [];
-  s.orders.forEach(function (o) { o.items.forEach(function (it) { items.push([o.id, it.c, it.q, it.iss, it.st, it.u || '']); }); });
-  write_(SH.items, items, 6, [2, 6]);
+  s.orders.forEach(function (o) { o.items.forEach(function (it) { var p = px[it.c] || {}; items.push([o.id, it.c, it.q, it.iss, it.st, it.u || '', (p.br || '') + ' ' + KL.shortTitle(p.n, p.br, p.l) + ' ' + (p.w || '') + ' г']); }); });
+  write_(SH.items, items, 7, [2, 6]);
   var add = s.journal.slice(s._j0).map(function (j) { return [j.d, j.c, j.wh, j.t, j.q, j.id, j.cm]; });
   if (add.length) {
     var js = sheet_(SH.journal), from = js.getLastRow() + 1;

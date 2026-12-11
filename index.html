@@ -30,7 +30,9 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
 :focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 .top{position:sticky;top:0;z-index:3;background:var(--plum);color:#fff;padding:calc(12px + env(safe-area-inset-top,0px)) max(4vw,16px) 12px}
 .tin{max-width:760px;margin:0 auto}
-.hrow{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.hrow{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.calcBtn{flex:none;display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 12px;border-radius:17px;border:1px solid rgb(255 255 255/.35);background:transparent;color:#fff;font-size:13px;font-weight:700;margin-top:-4px}
+.calcBtn svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round}
 h1{font:700 22px/1.1 Unbounded,system-ui,sans-serif;letter-spacing:-.02em;margin:0 0 10px}
 .demo{font-size:12px;color:#ffd2c8}
 .search{position:relative}
@@ -143,7 +145,7 @@ textarea.in{height:68px;padding:10px 14px;resize:vertical}
 </head>
 <body>
 <header class="top"><div class="tin">
-  <div class="hrow"><h1>Крепкие лёгкие</h1><span class="demo" id="demo" hidden>демо</span></div>
+  <div class="hrow"><h1>Крепкие лёгкие <span class="demo" id="demo" hidden>демо</span></h1><button class="calcBtn" type="button" id="calcOpen"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 11h2M12 11h2M16 11h0M8 15h2M12 15h2M8 18h2M12 18h2M16 15v3"/></svg>Сколько брать</button></div>
   <div class="search"><input id="q" type="search" placeholder="Вкус, бренд или код" autocomplete="off" aria-label="Поиск"><button type="button" id="qx" aria-label="Очистить поиск" hidden>×</button></div>
   <div class="act" id="act"></div>
 </div></header>
@@ -151,7 +153,7 @@ textarea.in{height:68px;padding:10px 14px;resize:vertical}
   <div id="catPage"><p class="count" id="count">Загружаю каталог…</p>
   <div id="list"></div></div>
   <div id="mixPage" hidden><section class="sec" id="mixes" aria-labelledby="mixT"><h2 id="mixT">Готовые миксы</h2><p>Сочетания из того, что есть. Нажми на крепость или бренд, чтобы скрыть или вернуть их.</p><div id="mixFil"></div><div id="mixList"></div></section>
-  <section class="sec" id="calcSec" aria-labelledby="calcT"><h2 id="calcT">Сколько брать</h2><p>Посчитай граммы на компанию. Одна забивка курится примерно час.</p><div class="calc" id="calcBox"></div></section></div>
+</div>
 </main>
 <div class="toast" id="toast" role="status"></div>
 <p class="foot" id="foot"></p>
@@ -174,7 +176,8 @@ const E = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;'
 const rub = n => Math.round(n).toLocaleString('ru-RU') + ' ₽';
 const plural = (n, a, b, c) => n % 10 === 1 && n % 100 !== 11 ? a : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? b : c;
 const TG = window.Telegram?.WebApp?.initData ? window.Telegram.WebApp : null;
-const CFG = window.KL_CONFIG || {}, BR = CFG.brands || {}, MIXES = window.KL_MIXES || [];
+const CFG = window.KL_CONFIG || {}, BR = CFG.brands || {};
+let MIXES = window.KL_MIXES || [];
 const FC = { 'Ягоды': '#d6336c', 'Фрукты': '#f08c00', 'Цитрусы': '#f5c400', 'Тропические': '#2fb344', 'Десерты и сладости': '#a0642b', 'Напитки и коктейли': '#228be6', 'Чай': '#7a8f2a', 'Свежие и мятные': '#15aabf', 'Травы и пряности': '#7048e8', 'Табачные': '#6b4f3a' };
 const fc = g => FC[g] || '#868e96';
 const CK = 'kl-cart', NK = 'kl-name', CALK = 'kl-calc';
@@ -256,16 +259,17 @@ const hasStock = g => g && g.vs.some(v => v.a > 0);
 function renderMixes() {
   if (!G.length) return;
   const bowl = calc.bowl;
-  Object.keys(mixCart).forEach(i => { mixCart[i] = mixCart[i].filter(c => c === '_' || cart[c]); if (!mixCart[i].length || (mixCart[i].length === 1 && mixCart[i][0] === '_' && !mixParts(MIXES[i]).some(p => p.g?.vs.some(v => cart[v.c])))) delete mixCart[i]; });
+  Object.keys(mixCart).forEach(k => { const m = MIXES.find(x => x.n === k); mixCart[k] = mixCart[k].filter(c => c === '_' || cart[c]); if (!m || !mixCart[k].length || (mixCart[k].length === 1 && mixCart[k][0] === '_' && !mixParts(m).some(p => p.g?.vs.some(v => cart[v.c])))) delete mixCart[k]; });
   KLAPI.store(MK, JSON.stringify(mixCart));
   const all = MIXES.map((m, i) => ({ m, i, parts: mixParts(m) })).filter(o => o.parts.filter(p => hasStock(p.g)).length >= 2);
-  const strs = KL.STRENGTHS.filter(x => all.some(o => o.parts.some(p => p.g?.s === x)));
+  const mixS = o => o.m.s ? [o.m.s] : [...new Set(o.parts.map(p => p.g?.s).filter(Boolean))];
+  const strs = KL.STRENGTHS.filter(x => all.some(o => mixS(o).includes(x)));
   const brs = [...new Set(all.flatMap(o => o.parts.map(p => p.x.br)))];
   const chip = (k, v) => `<button class="chip" type="button" data-mf="${k}" data-v="${E(v)}" aria-pressed="${!mf[k].includes(v)}">${E(v)}</button>`;
   $('mixFil').innerHTML = `<h3 style="margin-top:4px">Крепость</h3><div class="chips">${strs.map(x => chip('s', x)).join('')}</div><h3>Бренды</h3><div class="chips">${brs.map(x => chip('br', x)).join('')}</div><div style="height:14px"></div>`;
-  const shown = all.filter(o => o.parts.every(p => !mf.br.includes(p.x.br) && !(p.g && mf.s.includes(p.g.s))));
-  $('mixList').innerHTML = shown.map(({ m, i, parts }) => {
-    const inCart = !!mixCart[i], ss = [...new Set(parts.map(p => p.g?.s).filter(Boolean))];
+  const shown = all.filter(o => o.parts.every(p => !mf.br.includes(p.x.br)) && !mixS(o).some(x => mf.s.includes(x)));
+  $('mixList').innerHTML = shown.map(o => {
+    const { m, i, parts } = o, inCart = !!mixCart[m.n], ss = mixS(o);
     ss.sort((a, b) => KL.STRENGTHS.indexOf(a) - KL.STRENGTHS.indexOf(b));
     return `<div class="mx"><h4>${E(m.n)}</h4><div class="ds">${E(m.d)}${ss.length ? ' · ' + E(ss.join(' и ').toLowerCase()) : ''}</div><ul>${parts.map(p => {
       const has = hasStock(p.g);
@@ -282,17 +286,17 @@ function addMix(i) {
     const v = g.vs.find(v => v.a > 0); if (!v) return;
     cart[v.c] = 1; added.push(v.c);
   });
-  if (added.length || had) mixCart[i] = added.length ? added : ['_'];
+  if (added.length || had) mixCart[MIXES[i].n] = added.length ? added : ['_'];
   saveCart(); KLAPI.store(MK, JSON.stringify(mixCart)); bar(); haptic();
   toast(added.length ? `Добавлено ${added.length} ${plural(added.length, 'пачка', 'пачки', 'пачек')}` + (had ? `, ещё ${had} уже были в брони` : '') : 'Всё уже было в брони');
 }
 function removeMix(i) {
-  const codes = (mixCart[i] || []).filter(c => cart[c]);
+  const key = MIXES[i].n, codes = (mixCart[key] || []).filter(c => cart[c]);
   // Пачку не убираем, если она нужна другому миксу из брони
-  const other = new Set(Object.keys(mixCart).filter(k => k != i).flatMap(k => mixCart[k]));
+  const other = new Set(Object.keys(mixCart).filter(k => k !== key).flatMap(k => mixCart[k]));
   let n = 0;
   codes.forEach(c => { if (other.has(c)) return; cart[c] -= 1; if (cart[c] <= 0) delete cart[c]; n++; });
-  delete mixCart[i];
+  delete mixCart[key];
   saveCart(); KLAPI.store(MK, JSON.stringify(mixCart)); bar(); haptic();
   toast(n ? `Убрано ${n} ${plural(n, 'пачка', 'пачки', 'пачек')}` : 'Микс убран');
 }
@@ -310,7 +314,12 @@ function calcHTML() {
   return `<div class="cg">${st('people', 'Гостей', calc.people)}${st('hookahs', calc.hookahs ? 'Кальянов' : 'Кальянов, 1 на троих', h)}${st('hours', 'Часов', calc.hours)}${st('bowl', 'Грамм на забивку', calc.bowl)}</div>
     <div class="cr">Нужно примерно <b>${need} г</b><div>${bowls} ${plural(bowls, 'забивка', 'забивки', 'забивок')}. Это ${packs}.</div>${cmp}</div>`;
 }
-function renderCalc() { $('calcBox').innerHTML = calcHTML(); if ($('calcCart')) $('calcCart').innerHTML = calcHTML(); }
+function renderCalc() { ['calcBox', 'calcCart'].forEach(id => { if ($(id)) $(id).innerHTML = calcHTML(); }); }
+function calcView() {
+  $('panel').innerHTML = `<div class="grab"></div><div class="ph"><h2 id="sheetT">Сколько брать</h2><button class="x" type="button" data-close aria-label="Закрыть">×</button></div>
+    <p class="ds" style="margin:0 0 12px">Посчитай граммы на компанию. Одна забивка курится примерно час. Если бронь уже собрана, сравню с ней.</p><div class="calc" id="calcBox">${calcHTML()}</div>`;
+  if (sheetMode !== 'k') openSheet('k');
+}
 function calcStep(k, d) {
   const lim = { people: [1, 40], hookahs: [1, 15], hours: [1, 12], bowl: [10, 30] }[k];
   const cur = k === 'hookahs' ? hookahs() : calc[k];
@@ -405,6 +414,7 @@ async function submit() {
 function apply(r) {
   P = r.products.map(p => Object.assign(p, { s: p.s || KL.strengthOf(p), g: Array.isArray(p.g) ? p.g : String(p.g || '').split(/\s*,\s*/).filter(Boolean) }));
   byC = {}; P.forEach(p => byC[p.c] = p);
+  if (r.mixes?.length) MIXES = r.mixes;
   group();
   act(); if (sheetMode !== 'd') render(); bar();
 }
@@ -433,6 +443,7 @@ document.addEventListener('click', e => {
   if (b.dataset.rm) { const k = b.dataset.rm; if (k === 'g') f.g = f.g.filter(x => x !== b.dataset.v); else if (k === 'sort') f.sort = 'br'; else f[k] = ''; act(); render(); return; }
   if (b.id === 'fReset') { f = { br: '', s: '', g: [], sort: 'br' }; act(); render(); filterView(); return; }
   if (b.hasAttribute('data-close')) { closeSheet(); return; }
+  if (b.id === 'calcOpen') { calcView(); return; }
   if (b.id === 'tabFil') { page('cat'); filterView(); }
   if (b.id === 'tabCart') { if (cartSum()[1]) cartView(); else toast('Бронь пуста. Нажми «+» у вкуса'); }
   if (b.id === 'tabCat') { if (sheetMode) closeSheet(); page('cat'); }

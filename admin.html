@@ -104,6 +104,7 @@ tr:last-child td{border-bottom:0}
 
 <script src="config.js"></script>
 <script src="logic.js"></script>
+<script src="seed.js"></script>
 <script src="api.js"></script>
 <script>
 {
@@ -168,11 +169,11 @@ function drawer() {
     <button class="btn ghost" type="button" id="dClose" aria-label="Закрыть">×</button></div>
     ${o.cm ? `<p><b>Комментарий:</b> ${E(o.cm)}</p>` : ''}
     ${live ? `<div class="scanbox"><label class="note" for="pick">Сканируй товары при сборке</label><input class="in" style="width:100%;margin-top:6px" id="pick" autocomplete="off" placeholder="Штрихкод или код"><div class="last" id="pickMsg"></div></div>` : ''}
-    <div class="scroll"><table><thead><tr><th>Товар</th><th class="n">Цена</th><th class="n">Кол-во</th>${live ? '<th class="n">Собрано</th>' : ''}</tr></thead><tbody>
+    <div class="scroll"><table><thead><tr><th>Товар</th><th class="n">Цена</th><th class="n">Кол-во</th>${live ? '<th class="n">Собрано</th><th></th>' : ''}</tr></thead><tbody>
     ${items.map(i => { const p = idx[i.c], pk = picked[o.id]?.[i.c] || 0;
       const us = live ? (pickedU[o.id] || []).filter(u => find(u)?.c === i.c) : String(i.u || '').split(/\s+/).filter(Boolean);
       return `<tr class="${live && pk >= i.q ? 'ok' : ''}"><td>${E(pName(i.c))}<div class="code">${E(i.c)} · Дом ${p?.dom ?? '?'}, Офис ${p?.off ?? '?'}</div>${us.length ? `<div class="code">Экземпляры: ${us.map(E).join(', ')}</div>` : ''}</td><td class="n">${rub(p?.p || 0)}</td>
-      <td class="n">${live ? `<input class="qty" type="number" min="0" value="${i.q}" data-q="${E(i.c)}" aria-label="Количество">` : i.q}</td>${live ? `<td class="n">${pk}/${i.q}</td>` : ''}</tr>`; }).join('')}
+      <td class="n">${live ? `<input class="qty" type="number" min="0" value="${i.q}" data-q="${E(i.c)}" aria-label="Количество">` : i.q}</td>${live ? `<td class="n">${pk}/${i.q}</td><td><button class="btn ghost" type="button" data-del="${E(i.c)}" title="Убрать из брони" aria-label="Убрать ${E(pName(i.c))}">×</button></td>` : ''}</tr>`; }).join('')}
     </tbody></table></div>
     <p style="display:flex;justify-content:space-between"><b>${orderN(o)} шт</b><b>${rub(orderSum(o))}</b></p>
     ${live ? `<div class="row"><label class="note" for="oWh">Склад</label><select class="in" id="oWh">${WH.map(w => `<option${w === wh ? ' selected' : ''}>${w}</option>`).join('')}</select></div>
@@ -325,6 +326,7 @@ document.addEventListener('click', e => {
   if (b.dataset.o) { open = b.dataset.o; drawer(); }
   else if (b.id === 'dClose') { open = null; $('drawer').classList.remove('on'); }
   else if (b.dataset.to) setStatus(open, b.dataset.to, $('oWh')?.value);
+  else if (b.dataset.del) { const c = b.dataset.del; ask(`<h2>Убрать позицию?</h2><p>${E(pName(c))} уберётся из брони № ${E(open)} и вернётся в доступные.</p>`, async () => { const r = await api('setQty', { id: open, c, q: 0 }); await refresh(); viewOrders(); drawer(); if (r.ok) toast('Позиция убрана'); }, 'Убрать'); }
   else if (b.dataset.all) { showAll[b.dataset.all] = true; viewOrders(); }
   else if (b.dataset.rm) { delete D.counts[b.dataset.rm]; D.order = D.order.filter(c => c !== b.dataset.rm); saveDraft(); drawScan(); }
   else if (b.id === 'reset') ask('<h2>Сбросить демо?</h2><p>Вернутся исходные остатки и примеры броней.</p>', () => { KLAPI.resetDemo(); route(); }, 'Сбросить');

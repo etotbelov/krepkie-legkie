@@ -9,7 +9,7 @@ var KL = (function () {
 
   // «Кальянная смесь Chabacco Medium Apple Jack 50г (…)» → «Apple Jack»
   function shortTitle(n, br, l) {
-    var t = String(n || '').replace(/^Кальянная смесь\s*/i, '').replace(/\([^)]*\)/g, ' ').replace(/\d+\s*г(?=[\s)]|$)/g, ' ');
+    var t = String(n || '').replace(/^Кальянная смесь\s*/i, '').replace(/\([^)]*\)/g, ' ').replace(/\d+\s*г(?=[\s)]|$)/g, ' ').replace(/(^|\s)МРК(?=\s|$)/g, ' ');
     if (br) t = t.replace(new RegExp('^\\s*' + esc(br) + '\\s*', 'i'), '');
     if (l) String(l).split(/\s+/).forEach(function (w) { if (w) t = t.replace(new RegExp('(^|\\s)' + esc(w) + '(?=\\s|$)', 'i'), ' '); });
     t = t.replace(/\s+/g, ' ').trim();
@@ -83,7 +83,7 @@ var KL = (function () {
       var r = reserved(s);
       return { ok: true, products: s.products.filter(function (p) { return p.show !== false; }).map(function (p) {
         return { c: p.c, br: p.br, l: p.l, w: p.w, t: shortTitle(p.n, p.br, p.l), f: p.f, p: p.p, s: strengthOf(p), g: flavorGroups(p), ph: p.ph, a: Math.max(0, avail(p, r)) };
-      }) };
+      }), mixes: s.mixes || [] };
     },
 
     reserve: function (s, a, now) {
