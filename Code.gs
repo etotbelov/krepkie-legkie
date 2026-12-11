@@ -265,7 +265,10 @@ function save_(s) {
     return ['=Товары!A' + r, '=Товары!F' + r, p.dom, p.off, '=C' + r + '+D' + r,
       '=SUMIFS(Позиции!C:C' + d + 'Позиции!B:B' + d + 'A' + r + d + 'Позиции!E:E' + d + '"активна")', '=E' + r + '-F' + r];
   }), 7);
-  write_(SH.orders, s.orders.map(function (o) { return [o.id, o.d, o.name, o.st, o.wh, o.cm]; }), 6, [2]);
+  var px = {}; s.products.forEach(function (p) { px[p.c] = p; });
+  var sostav = function (o) { return o.items.filter(function (it) { return o.st === 'Отменена' || it.st !== 'отменена'; }).map(function (it) {
+    var p = px[it.c] || {}; return (p.br || '') + ' ' + KL.shortTitle(p.n, p.br, p.l) + ' ' + (p.w || '') + ' г × ' + it.q; }).join('\n'); };
+  write_(SH.orders, s.orders.map(function (o) { return [o.id, o.d, o.name, o.st, o.wh, o.cm, sostav(o)]; }), 7, [2]);
   var items = [];
   s.orders.forEach(function (o) { o.items.forEach(function (it) { items.push([o.id, it.c, it.q, it.iss, it.st, it.u || '']); }); });
   write_(SH.items, items, 6, [2, 6]);

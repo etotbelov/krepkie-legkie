@@ -114,7 +114,8 @@ textarea.in{height:68px;padding:10px 14px;resize:vertical}
 .vp .plus{width:38px;height:38px;font-size:22px}
 .vp .step{grid-template-columns:36px 24px 36px;height:38px}
 .vp .step button{height:38px}
-.sec{margin-top:36px}
+.sec{margin-top:20px}
+#calcSec{margin-top:36px}
 .sec h2{font:700 22px/1.15 Unbounded,sans-serif;letter-spacing:-.02em;margin:0 0 4px}
 .sec>p{color:var(--mut);font-size:14px;margin:0 0 14px}
 .mx{border:1px solid var(--line);border-radius:18px;padding:14px 16px;margin-bottom:12px}
@@ -147,16 +148,16 @@ textarea.in{height:68px;padding:10px 14px;resize:vertical}
   <div class="act" id="act"></div>
 </div></header>
 <main>
-  <p class="count" id="count">Загружаю каталог…</p>
-  <div id="list"></div>
-  <section class="sec" id="mixes" aria-labelledby="mixT"><h2 id="mixT">Готовые миксы</h2><p>Проверенные сочетания из того, что есть. Кнопка добавит в бронь недостающие пачки.</p><div id="mixList"></div></section>
-  <section class="sec" id="calcSec" aria-labelledby="calcT"><h2 id="calcT">Сколько брать</h2><p>Посчитай граммы на компанию. Одна забивка курится примерно час.</p><div class="calc" id="calcBox"></div></section>
+  <div id="catPage"><p class="count" id="count">Загружаю каталог…</p>
+  <div id="list"></div></div>
+  <div id="mixPage" hidden><section class="sec" id="mixes" aria-labelledby="mixT"><h2 id="mixT">Готовые миксы</h2><p>Сочетания из того, что есть. Кнопка добавит в бронь недостающие пачки.</p><div id="mixList"></div></section>
+  <section class="sec" id="calcSec" aria-labelledby="calcT"><h2 id="calcT">Сколько брать</h2><p>Посчитай граммы на компанию. Одна забивка курится примерно час.</p><div class="calc" id="calcBox"></div></section></div>
 </main>
 <div class="toast" id="toast" role="status"></div>
 <p class="foot" id="foot"></p>
 <nav class="nav" aria-label="Навигация"><div>
   <button type="button" id="tabCat" aria-current="true"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Каталог</button>
-  <button type="button" id="tabMix"><svg viewBox="0 0 24 24"><path d="M5 10h14l-1.5 9a2 2 0 0 1-2 1.7h-7a2 2 0 0 1-2-1.7L5 10z"/><path d="M9 10V6m3 4V3m3 7V6"/></svg>Миксы</button>
+  <button type="button" id="tabMix" aria-current="false"><svg viewBox="0 0 24 24"><path d="M5 10h14l-1.5 9a2 2 0 0 1-2 1.7h-7a2 2 0 0 1-2-1.7L5 10z"/><path d="M9 10V6m3 4V3m3 7V6"/></svg>Миксы</button>
   <button type="button" id="tabFil"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>Фильтры<span class="badge" id="fBadge" hidden></span></button>
   <button type="button" id="tabCart"><svg viewBox="0 0 24 24"><path d="M6 7h12l-1 13H7L6 7z"/><path d="M9 7a3 3 0 0 1 6 0"/></svg><span id="cartTxt">Бронь пуста</span></button>
 </div></nav>
@@ -406,10 +407,10 @@ document.addEventListener('click', e => {
   if (b.dataset.rm) { const k = b.dataset.rm; if (k === 'g') f.g = f.g.filter(x => x !== b.dataset.v); else if (k === 'sort') f.sort = 'br'; else f[k] = ''; act(); render(); return; }
   if (b.id === 'fReset') { f = { br: '', s: '', g: [], sort: 'br' }; act(); render(); filterView(); return; }
   if (b.hasAttribute('data-close')) { closeSheet(); return; }
-  if (b.id === 'tabFil') filterView();
+  if (b.id === 'tabFil') { page('cat'); filterView(); }
   if (b.id === 'tabCart') { if (cartSum()[1]) cartView(); else toast('Бронь пуста. Нажми «+» у вкуса'); }
-  if (b.id === 'tabCat') { if (sheetMode) closeSheet(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
-  if (b.id === 'tabMix') { if (sheetMode) closeSheet(); $('mixes').scrollIntoView({ behavior: 'smooth' }); }
+  if (b.id === 'tabCat') { if (sheetMode) closeSheet(); page('cat'); }
+  if (b.id === 'tabMix') { if (sheetMode) closeSheet(); page('mix'); }
   if (b.id === 'qx') { $('q').value = ''; $('qx').hidden = true; render(); $('q').focus(); }
 });
 $('sheet').addEventListener('click', e => { if (e.target.id === 'sheet') closeSheet(); });
@@ -419,7 +420,13 @@ document.addEventListener('toggle', e => { const d = e.target; if (d.classList?.
 // Без зума: iOS игнорирует user-scalable, поэтому глушим жесты щипка
 ['gesturestart', 'gesturechange'].forEach(t => document.addEventListener(t, e => e.preventDefault(), { passive: false }));
 document.addEventListener('touchmove', e => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
-$('q').addEventListener('input', () => { $('qx').hidden = !$('q').value; render(); });
+function page(p) {
+  const was = $('mixPage').hidden ? 'cat' : 'mix';
+  $('catPage').hidden = p !== 'cat'; $('mixPage').hidden = p !== 'mix';
+  $('tabCat').setAttribute('aria-current', p === 'cat'); $('tabMix').setAttribute('aria-current', p === 'mix');
+  if (was !== p) window.scrollTo(0, 0); else window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+$('q').addEventListener('input', () => { page('cat'); $('qx').hidden = !$('q').value; render(); });
 if (TG) {
   TG.ready(); TG.expand();
   try { TG.setHeaderColor('#2b1838'); } catch (e) {}
