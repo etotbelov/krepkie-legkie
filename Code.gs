@@ -267,7 +267,7 @@ function save_(s) {
   }), 7);
   var px = {}; s.products.forEach(function (p) { px[p.c] = p; });
   var sostav = function (o) { return o.items.filter(function (it) { return o.st === 'Отменена' || it.st !== 'отменена'; }).map(function (it) {
-    var p = px[it.c] || {}; return (p.br || '') + ' ' + KL.shortTitle(p.n, p.br, p.l) + ' ' + (p.w || '') + ' г × ' + it.q; }).join('\n'); };
+    var p = px[it.c] || {}; return (p.br || '') + ' ' + KL.shortTitle(p.n, p.br, p.l) + ' ' + (p.w || '') + ' г × ' + it.q + (it.u ? ' [' + it.u.split(' ').join(', ') + ']' : ''); }).join('\n'); };
   write_(SH.orders, s.orders.map(function (o) { return [o.id, o.d, o.name, o.st, o.wh, o.cm, sostav(o)]; }), 7, [2]);
   var items = [];
   s.orders.forEach(function (o) { o.items.forEach(function (it) { items.push([o.id, it.c, it.q, it.iss, it.st, it.u || '']); }); });

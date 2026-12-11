@@ -150,13 +150,13 @@ textarea.in{height:68px;padding:10px 14px;resize:vertical}
 <main>
   <div id="catPage"><p class="count" id="count">Загружаю каталог…</p>
   <div id="list"></div></div>
-  <div id="mixPage" hidden><section class="sec" id="mixes" aria-labelledby="mixT"><h2 id="mixT">Готовые миксы</h2><p>Сочетания из того, что есть. Кнопка добавит в бронь недостающие пачки.</p><div id="mixList"></div></section>
+  <div id="mixPage" hidden><section class="sec" id="mixes" aria-labelledby="mixT"><h2 id="mixT">Готовые миксы</h2><p>Сочетания из того, что есть. Нажми на крепость или бренд, чтобы скрыть или вернуть их.</p><div id="mixFil"></div><div id="mixList"></div></section>
   <section class="sec" id="calcSec" aria-labelledby="calcT"><h2 id="calcT">Сколько брать</h2><p>Посчитай граммы на компанию. Одна забивка курится примерно час.</p><div class="calc" id="calcBox"></div></section></div>
 </main>
 <div class="toast" id="toast" role="status"></div>
 <p class="foot" id="foot"></p>
 <nav class="nav" aria-label="Навигация"><div>
-  <button type="button" id="tabCat" aria-current="true"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Каталог</button>
+  <button type="button" id="tabCat" aria-current="true"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Бренды</button>
   <button type="button" id="tabMix" aria-current="false"><svg viewBox="0 0 24 24"><path d="M5 10h14l-1.5 9a2 2 0 0 1-2 1.7h-7a2 2 0 0 1-2-1.7L5 10z"/><path d="M9 10V6m3 4V3m3 7V6"/></svg>Миксы</button>
   <button type="button" id="tabFil"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>Фильтры<span class="badge" id="fBadge" hidden></span></button>
   <button type="button" id="tabCart"><svg viewBox="0 0 24 24"><path d="M6 7h12l-1 13H7L6 7z"/><path d="M9 7a3 3 0 0 1 6 0"/></svg><span id="cartTxt">Бронь пуста</span></button>
@@ -247,30 +247,54 @@ function mixPart(x) {
   return G.find(g => g.br.toLowerCase() === x.br.toLowerCase() && (!x.l || norm(g.l) === norm(x.l)) && norm(g.t) === t && g.vs.some(v => v.a > 0))
     || G.find(g => g.br.toLowerCase() === x.br.toLowerCase() && (!x.l || norm(g.l) === norm(x.l)) && norm(g.t) === t);
 }
+const MK = 'kl-mixcart', MFK = 'kl-mixf';
+let mixCart = {}, mf = { s: [], br: [] };
+try { mixCart = JSON.parse(KLAPI.store(MK) || '{}') || {}; } catch (e) {}
+try { Object.assign(mf, JSON.parse(KLAPI.store(MFK) || '{}')); } catch (e) {}
+const mixParts = m => m.parts.map(x => ({ x, g: mixPart(x) }));
+const hasStock = g => g && g.vs.some(v => v.a > 0);
 function renderMixes() {
   if (!G.length) return;
   const bowl = calc.bowl;
-  $('mixList').innerHTML = MIXES.map((m, i) => {
-    const parts = m.parts.map(x => ({ x, g: mixPart(x) }));
-    const ok = parts.filter(p => p.g && p.g.vs.some(v => v.a > 0));
-    if (ok.length < 2) return '';
-    const inCart = parts.every(p => !p.g || p.g.vs.some(v => cart[v.c]) || !p.g.vs.some(v => v.a > 0));
-    return `<div class="mx"><h4>${E(m.n)}</h4><div class="ds">${E(m.d)}</div><ul>${parts.map(p => {
-      const has = p.g && p.g.vs.some(v => v.a > 0);
+  Object.keys(mixCart).forEach(i => { mixCart[i] = mixCart[i].filter(c => c === '_' || cart[c]); if (!mixCart[i].length || (mixCart[i].length === 1 && mixCart[i][0] === '_' && !mixParts(MIXES[i]).some(p => p.g?.vs.some(v => cart[v.c])))) delete mixCart[i]; });
+  KLAPI.store(MK, JSON.stringify(mixCart));
+  const all = MIXES.map((m, i) => ({ m, i, parts: mixParts(m) })).filter(o => o.parts.filter(p => hasStock(p.g)).length >= 2);
+  const strs = KL.STRENGTHS.filter(x => all.some(o => o.parts.some(p => p.g?.s === x)));
+  const brs = [...new Set(all.flatMap(o => o.parts.map(p => p.x.br)))];
+  const chip = (k, v) => `<button class="chip" type="button" data-mf="${k}" data-v="${E(v)}" aria-pressed="${!mf[k].includes(v)}">${E(v)}</button>`;
+  $('mixFil').innerHTML = `<h3 style="margin-top:4px">Крепость</h3><div class="chips">${strs.map(x => chip('s', x)).join('')}</div><h3>Бренды</h3><div class="chips">${brs.map(x => chip('br', x)).join('')}</div><div style="height:14px"></div>`;
+  const shown = all.filter(o => o.parts.every(p => !mf.br.includes(p.x.br) && !(p.g && mf.s.includes(p.g.s))));
+  $('mixList').innerHTML = shown.map(({ m, i, parts }) => {
+    const inCart = !!mixCart[i], ss = [...new Set(parts.map(p => p.g?.s).filter(Boolean))];
+    ss.sort((a, b) => KL.STRENGTHS.indexOf(a) - KL.STRENGTHS.indexOf(b));
+    return `<div class="mx"><h4>${E(m.n)}</h4><div class="ds">${E(m.d)}${ss.length ? ' · ' + E(ss.join(' и ').toLowerCase()) : ''}</div><ul>${parts.map(p => {
+      const has = hasStock(p.g);
       return `<li class="${has ? '' : 'no'}"><i>${p.x.pct}%</i><b>${E(p.x.br)} ${E(p.g?.t || p.x.t)}</b><span>${has ? Math.round(bowl * p.x.pct / 100) + ' г' : 'нет'}</span></li>`; }).join('')}</ul>
-      <button class="btn${inCart ? ' ok' : ' pri'}" type="button" data-mix="${i}">${inCart ? 'Уже в брони ✓' : 'Добавить микс в бронь'}</button></div>`;
-  }).join('');
-  $('mixes').hidden = !$('mixList').innerHTML.trim();
+      ${inCart ? `<button class="btn ok" type="button" data-unmix="${i}">В брони ✓ · Убрать микс</button>` : `<button class="btn pri" type="button" data-mix="${i}">Добавить микс в бронь</button>`}</div>`;
+  }).join('') || '<p class="empty">Под эти фильтры миксов нет.</p>';
 }
 function addMix(i) {
-  let n = 0;
-  MIXES[i].parts.forEach(x => {
-    const g = mixPart(x); if (!g || g.vs.some(v => cart[v.c])) return;
+  const added = [];
+  let had = 0;
+  mixParts(MIXES[i]).forEach(({ g }) => {
+    if (!g) return;
+    if (g.vs.some(v => cart[v.c])) { had++; return; }
     const v = g.vs.find(v => v.a > 0); if (!v) return;
-    cart[v.c] = 1; n++;
+    cart[v.c] = 1; added.push(v.c);
   });
-  saveCart(); bar(); haptic();
-  toast(n ? `Добавлено ${n} ${plural(n, 'пачка', 'пачки', 'пачек')}` : 'Всё уже в брони');
+  if (added.length || had) mixCart[i] = added.length ? added : ['_'];
+  saveCart(); KLAPI.store(MK, JSON.stringify(mixCart)); bar(); haptic();
+  toast(added.length ? `Добавлено ${added.length} ${plural(added.length, 'пачка', 'пачки', 'пачек')}` + (had ? `, ещё ${had} уже были в брони` : '') : 'Всё уже было в брони');
+}
+function removeMix(i) {
+  const codes = (mixCart[i] || []).filter(c => cart[c]);
+  // Пачку не убираем, если она нужна другому миксу из брони
+  const other = new Set(Object.keys(mixCart).filter(k => k != i).flatMap(k => mixCart[k]));
+  let n = 0;
+  codes.forEach(c => { if (other.has(c)) return; cart[c] -= 1; if (cart[c] <= 0) delete cart[c]; n++; });
+  delete mixCart[i];
+  saveCart(); KLAPI.store(MK, JSON.stringify(mixCart)); bar(); haptic();
+  toast(n ? `Убрано ${n} ${plural(n, 'пачка', 'пачки', 'пачек')}` : 'Микс убран');
 }
 
 /* ---------- Калькулятор ---------- */
@@ -396,6 +420,8 @@ document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.cc) { calcStep(b.dataset.cc, +b.dataset.d); return; }
   if (b.dataset.mix) { addMix(+b.dataset.mix); render(); return; }
+  if (b.dataset.unmix) { removeMix(+b.dataset.unmix); render(); return; }
+  if (b.dataset.mf) { const k = b.dataset.mf, v = b.dataset.v; mf[k] = mf[k].includes(v) ? mf[k].filter(x => x !== v) : mf[k].concat(v); KLAPI.store(MFK, JSON.stringify(mf)); haptic(); renderMixes(); return; }
   if (b.dataset.d) { change(b.dataset.c, +b.dataset.d); if (sheetMode === 'c') cartView(); else render(); return; }
   if (b.dataset.k) {
     const k = b.dataset.k, v = b.dataset.v;
