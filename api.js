@@ -1,6 +1,6 @@
 // Связь с таблицей (или демо-режим без сервера)
 var KLAPI = (function () {
-  var cfg = window.KL_CONFIG || {}, demo = !cfg.api, DK = 'kl-demo-v1', KK = 'kl-admin-key', mem = null;
+  var cfg = window.KL_CONFIG || {}, demo = !cfg.api, DK = 'kl-demo-v2', KK = 'kl-admin-key', mem = null;
   function now() { var d = new Date(), z = function (n) { return String(n).padStart(2, '0'); }; return d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()) + ' ' + z(d.getHours()) + ':' + z(d.getMinutes()); }
   function ls(k, v) { try { if (v === undefined) return localStorage.getItem(k); if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { return null; } }
   function seed() {

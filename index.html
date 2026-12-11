@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Крепкие лёгкие</title>
 <meta name="claude:search" content="Мобильный каталог кальянных смесей для друзей с бронированием. Свёрнутые списки по брендам, строки вкусов с цветными метками категорий, фильтры вкуса и крепости в нижней панели, корзина брони и номер брони. Работает и как Telegram Mini App. Похоже на меню или витрину небольшого магазина.">
 <meta name="theme-color" content="#2b1838">
@@ -23,6 +23,7 @@
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0}
+html{touch-action:manipulation;-webkit-text-size-adjust:100%;text-size-adjust:100%}
 body{background:var(--bg);color:var(--ink);font:16px/1.45 Manrope,system-ui,sans-serif;overflow-x:clip;padding-bottom:calc(84px + env(safe-area-inset-bottom,0px))}
 button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer;-webkit-tap-highlight-color:transparent}
@@ -70,7 +71,7 @@ main{max-width:760px;margin:0 auto;padding:4px max(4vw,16px) 24px}
 .step button:disabled{opacity:.4}
 .empty{padding:40px 0;color:var(--mut);text-align:center}
 .nav{position:fixed;left:0;right:0;bottom:0;z-index:4;background:var(--nav);border-top:1px solid var(--line);padding:6px max(3vw,10px) calc(6px + env(safe-area-inset-bottom,0px))}
-.nav div{max-width:760px;margin:0 auto;display:grid;grid-template-columns:1fr 1fr 1.6fr;gap:8px}
+.nav div{max-width:760px;margin:0 auto;display:grid;grid-template-columns:1fr 1fr 1fr 1.5fr;gap:6px}
 .nav button{height:56px;border:0;border-radius:16px;background:transparent;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:12px;font-weight:700;color:var(--mut);position:relative}
 .nav button svg{width:24px;height:24px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
 .nav button[aria-current=true]{color:var(--ink)}
@@ -106,6 +107,36 @@ textarea.in{height:68px;padding:10px 14px;resize:vertical}
 .num{font:700 clamp(56px,16vw,88px)/1 Unbounded,sans-serif;letter-spacing:-.03em;color:var(--acc);margin:12px 0}
 .foot{max-width:760px;margin:0 auto;padding:0 max(4vw,16px) 16px;font-size:13px;color:var(--mut)}
 .foot a{color:inherit}
+.vrs{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px;margin-top:2px}
+.vp{display:flex;align-items:center;gap:10px;padding:3px 3px 3px 14px;border:1px solid var(--line);border-radius:26px;font-weight:700;font-size:14px}
+.vp.on{border-color:var(--acc)}
+.vp .pr{font-size:14px}
+.vp .plus{width:38px;height:38px;font-size:22px}
+.vp .step{grid-template-columns:36px 24px 36px;height:38px}
+.vp .step button{height:38px}
+.sec{margin-top:36px}
+.sec h2{font:700 22px/1.15 Unbounded,sans-serif;letter-spacing:-.02em;margin:0 0 4px}
+.sec>p{color:var(--mut);font-size:14px;margin:0 0 14px}
+.mx{border:1px solid var(--line);border-radius:18px;padding:14px 16px;margin-bottom:12px}
+.mx h4{font:700 16px/1.2 Unbounded,sans-serif;margin:0}
+.mx ul{list-style:none;margin:10px 0 12px;padding:0;display:grid;gap:6px}
+.mx li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;align-items:center;font-size:14px}
+.mx li i{width:34px;height:22px;border-radius:11px;background:var(--soft);font:700 11px/22px Manrope,sans-serif;text-align:center;font-style:normal}
+.mx li span{color:var(--mut);font-weight:600;white-space:nowrap}
+.mx li.no b{text-decoration:line-through;color:var(--mut)}
+.mx .btn{width:100%;height:46px}
+.mx .btn.ok{background:var(--soft);border-color:var(--soft)}
+.calc{border:1px solid var(--line);border-radius:18px;padding:14px 16px}
+.cg{display:grid;grid-template-columns:1fr 1fr;gap:12px 14px}
+.cf{display:grid;gap:6px;font-size:13px;font-weight:700;color:var(--mut)}
+.cs{display:grid;grid-template-columns:40px 1fr 40px;align-items:center;height:42px;border-radius:21px;background:var(--soft);text-align:center;color:var(--ink);font:700 16px Unbounded,sans-serif}
+.cs button{height:42px;border:0;background:transparent;font-size:22px;color:var(--ink)}
+.cr{margin-top:14px;padding-top:12px;border-top:1px solid var(--line);font-size:15px}
+.cr b{font:700 18px Unbounded,sans-serif}
+.cr .ok{color:#2b8a3e;font-weight:800}.cr .no{color:#d2331a;font-weight:800}
+.lnk{border:0;background:none;padding:0;color:var(--acc);font-weight:800;text-decoration:underline}
+.toast{position:fixed;left:50%;bottom:calc(90px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--plum);color:#fff;padding:10px 16px;border-radius:14px;font-weight:700;font-size:14px;z-index:6;opacity:0;pointer-events:none;transition:opacity .2s;max-width:90vw}
+.toast.on{opacity:1}
 @media(prefers-reduced-motion:no-preference){.panel{animation:up .18s ease-out}@keyframes up{from{transform:translateY(30px);opacity:.6}}}
 </style>
 </head>
@@ -118,10 +149,14 @@ textarea.in{height:68px;padding:10px 14px;resize:vertical}
 <main>
   <p class="count" id="count">Загружаю каталог…</p>
   <div id="list"></div>
+  <section class="sec" id="mixes" aria-labelledby="mixT"><h2 id="mixT">Готовые миксы</h2><p>Проверенные сочетания из того, что есть. Кнопка добавит в бронь недостающие пачки.</p><div id="mixList"></div></section>
+  <section class="sec" id="calcSec" aria-labelledby="calcT"><h2 id="calcT">Сколько брать</h2><p>Посчитай граммы на компанию. Одна забивка курится примерно час.</p><div class="calc" id="calcBox"></div></section>
 </main>
+<div class="toast" id="toast" role="status"></div>
 <p class="foot" id="foot"></p>
 <nav class="nav" aria-label="Навигация"><div>
   <button type="button" id="tabCat" aria-current="true"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Каталог</button>
+  <button type="button" id="tabMix"><svg viewBox="0 0 24 24"><path d="M5 10h14l-1.5 9a2 2 0 0 1-2 1.7h-7a2 2 0 0 1-2-1.7L5 10z"/><path d="M9 10V6m3 4V3m3 7V6"/></svg>Миксы</button>
   <button type="button" id="tabFil"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>Фильтры<span class="badge" id="fBadge" hidden></span></button>
   <button type="button" id="tabCart"><svg viewBox="0 0 24 24"><path d="M6 7h12l-1 13H7L6 7z"/><path d="M9 7a3 3 0 0 1 6 0"/></svg><span id="cartTxt">Бронь пуста</span></button>
 </div></nav>
@@ -129,58 +164,135 @@ textarea.in{height:68px;padding:10px 14px;resize:vertical}
 
 <script src="config.js"></script>
 <script src="logic.js"></script>
+<script src="mixes.js"></script>
 <script src="api.js"></script>
 <script>
 {
 const $ = id => document.getElementById(id);
 const E = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const rub = n => Math.round(n).toLocaleString('ru-RU') + ' ₽';
+const rub = n => Math.round(n).toLocaleString('ru-RU') + ' ₽';
 const plural = (n, a, b, c) => n % 10 === 1 && n % 100 !== 11 ? a : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? b : c;
 const TG = window.Telegram?.WebApp?.initData ? window.Telegram.WebApp : null;
-const CFG = window.KL_CONFIG || {}, BR = CFG.brands || {};
+const CFG = window.KL_CONFIG || {}, BR = CFG.brands || {}, MIXES = window.KL_MIXES || [];
 const FC = { 'Ягоды': '#d6336c', 'Фрукты': '#f08c00', 'Цитрусы': '#f5c400', 'Тропические': '#2fb344', 'Десерты и сладости': '#a0642b', 'Напитки и коктейли': '#228be6', 'Чай': '#7a8f2a', 'Свежие и мятные': '#15aabf', 'Травы и пряности': '#7048e8', 'Табачные': '#6b4f3a' };
 const fc = g => FC[g] || '#868e96';
-const CK = 'kl-cart', NK = 'kl-name';
-let P = [], byC = {}, cart = {}, f = { br: '', s: '', g: [], sort: 'br' }, auto = false;
+const CK = 'kl-cart', NK = 'kl-name', CALK = 'kl-calc';
+let P = [], byC = {}, G = [], cart = {}, f = { br: '', s: '', g: [], sort: 'br' }, auto = false;
+let calc = { people: 4, hookahs: 0, hours: 3, bowl: 18 };
 const openB = new Set();
 try { cart = JSON.parse(KLAPI.store(CK) || '{}') || {}; } catch (e) { cart = {}; }
+try { Object.assign(calc, JSON.parse(KLAPI.store(CALK) || '{}')); } catch (e) {}
 const saveCart = () => KLAPI.store(CK, JSON.stringify(cart));
 const hue = s => { let h = 0; for (const ch of String(s)) h = (h * 31 + ch.charCodeAt(0)) % 360; return h; };
 const mono = b => { const w = String(b).split(/\s+/); return (w.length > 1 ? w[0][0] + w[1][0] : b.slice(0, 2)).toUpperCase(); };
 const haptic = () => { try { TG?.HapticFeedback?.selectionChanged(); } catch (e) {} };
+const toast = t => { const el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 2400); };
+const lineKey = l => /^моно/i.test(String(l || '')) ? '' : String(l || '');
+const norm = t => String(t || '').toLowerCase().replace(/\s+/g, ' ').trim();
+const live = v => v.a > 0 || cart[v.c];
 
+// Разные граммовки одного вкуса → одна строка
+function group() {
+  const m = new Map();
+  P.forEach(p => {
+    const k = p.br + '|' + lineKey(p.l) + '|' + norm(p.t);
+    let g = m.get(k);
+    if (!g) m.set(k, g = { k, br: p.br, l: lineKey(p.l), t: p.t, f: '', s: '', g: [], vs: [] });
+    g.vs.push(p); if (!g.f && p.f) g.f = p.f; if (!g.s && p.s) g.s = p.s;
+    p.g.forEach(x => { if (!g.g.includes(x)) g.g.push(x); });
+  });
+  G = [...m.values()]; G.forEach(g => g.vs.sort((a, b) => a.w - b.w));
+}
 function base(skipG) {
   const q = $('q').value.trim().toLowerCase();
-  return P.filter(p => (p.a > 0 || cart[p.c]) && (!f.br || p.br === f.br) && (!f.s || p.s === f.s) && (skipG || !f.g.length || f.g.some(g => p.g.includes(g)))
-    && (!q || (p.br + ' ' + p.l + ' ' + p.t + ' ' + p.f + ' ' + p.c + ' ' + p.g.join(' ')).toLowerCase().includes(q)));
+  return G.filter(g => g.vs.some(live) && (!f.br || g.br === f.br) && (!f.s || g.s === f.s) && (skipG || !f.g.length || f.g.some(x => g.g.includes(x)))
+    && (!q || (g.br + ' ' + g.l + ' ' + g.t + ' ' + g.f + ' ' + g.s + ' ' + g.vs.map(v => v.c).join(' ') + ' ' + g.g.join(' ')).toLowerCase().includes(q)));
 }
-function sorted(r) { if (f.sort === 'pa') r.sort((a, b) => a.p - b.p); else if (f.sort === 'pd') r.sort((a, b) => b.p - a.p); return r; }
+const minP = g => Math.min(...g.vs.filter(live).map(v => v.p));
+function sorted(r) { if (f.sort === 'pa') r.sort((a, b) => minP(a) - minP(b)); else if (f.sort === 'pd') r.sort((a, b) => minP(b) - minP(a)); return r; }
 function ctl(p) {
   const n = cart[p.c] || 0, c = E(p.c);
   return n ? `<div class="step"><button type="button" data-d="-1" data-c="${c}" aria-label="Меньше">−</button><span>${n}</span><button type="button" data-d="1" data-c="${c}" aria-label="Больше"${n >= p.a ? ' disabled' : ''}>+</button></div>`
-    : `<button class="plus" type="button" data-d="1" data-c="${c}" aria-label="Добавить в бронь">+</button>`;
+    : `<button class="plus" type="button" data-d="1" data-c="${c}" aria-label="Добавить ${E(p.w)} г в бронь">+</button>`;
 }
-function item(p, showBrand) {
-  const meta = [p.l, p.s].filter(Boolean).join(' · ');
-  return `<div class="it${cart[p.c] ? ' on' : ''}"><div><div class="nm">${showBrand ? E(p.br) + ' ' : ''}${E(p.t)} <small>${E(p.w)} г</small></div>
-    ${p.f ? `<div class="ds">${E(p.f)}</div>` : ''}<div class="dt">${p.g.map(g => `<i style="--c:${fc(g)}">${E(g)}</i>`).join('')}${meta ? `<span>${E(meta)}</span>` : ''}</div></div>
-    <div class="rt"><div class="pr">${rub(p.p)}<small>есть ${p.a}</small></div>${ctl(p)}</div></div>`;
+function item(g, showBrand) {
+  const vs = g.vs.filter(live), one = vs.length === 1, on = vs.some(v => cart[v.c]);
+  const meta = [g.l, g.s].filter(Boolean).join(' · ');
+  return `<div class="it${on ? ' on' : ''}"><div><div class="nm">${showBrand ? E(g.br) + ' ' : ''}${E(g.t)}${one ? ` <small>${E(vs[0].w)} г</small>` : ''}</div>
+    ${g.f ? `<div class="ds">${E(g.f)}</div>` : ''}<div class="dt">${g.g.map(x => `<i style="--c:${fc(x)}">${E(x)}</i>`).join('')}${meta ? `<span>${E(meta)}</span>` : ''}</div></div>
+    ${one ? `<div class="rt"><div class="pr">${rub(vs[0].p)}</div>${ctl(vs[0])}</div>`
+      : `<div class="vrs">${vs.map(v => `<div class="vp${cart[v.c] ? ' on' : ''}"><span>${E(v.w)} г</span><span class="pr">${rub(v.p)}</span>${ctl(v)}</div>`).join('')}</div>`}</div>`;
 }
 function render() {
   const r = sorted(base());
   const n = r.length;
   $('count').textContent = n ? `${n} ${plural(n, 'вкус', 'вкуса', 'вкусов')}` : '';
+  renderMixes(); renderCalc();
   if (!n) { $('list').innerHTML = '<p class="empty">Ничего не нашлось. Попробуй убрать фильтры.</p>'; return; }
-  if (f.sort !== 'br') { $('list').innerHTML = r.map(p => item(p, true)).join(''); return; }
-  const g = {}; r.forEach(p => (g[p.br] = g[p.br] || []).push(p));
+  if (f.sort !== 'br') { $('list').innerHTML = r.map(g => item(g, true)).join(''); return; }
+  const by = {}; r.forEach(g => (by[g.br] = by[g.br] || []).push(g));
   auto = !!($('q').value.trim() || f.br);
-  $('list').innerHTML = Object.keys(g).map(b => {
-    const L = g[b], min = Math.min(...L.map(p => p.p)), inCart = L.reduce((a, p) => a + (cart[p.c] || 0), 0), logo = BR[b]?.logo;
+  $('list').innerHTML = Object.keys(by).map(b => {
+    const L = by[b], min = Math.min(...L.map(minP)), inCart = L.reduce((a, g) => a + g.vs.reduce((x, v) => x + (cart[v.c] || 0), 0), 0), logo = BR[b]?.logo;
     return `<details class="brand" data-b="${E(b)}"${auto || openB.has(b) ? ' open' : ''}><summary><div><span class="bn">${E(b)}</span>
       <span class="bi"><span>${L.length} ${plural(L.length, 'вкус', 'вкуса', 'вкусов')} · от ${rub(min)}</span>${inCart ? `<b>в брони ${inCart}</b>` : ''}</span></div>
       <span class="mono" style="--h:${BR[b]?.hue ?? hue(b)}">${logo ? `<img src="${E(logo)}" alt="">` : E(mono(b))}</span></summary>
-      ${L.map(p => item(p, false)).join('')}</details>`; }).join('');
+      ${L.map(g => item(g, false)).join('')}</details>`; }).join('');
 }
+
+/* ---------- Миксы ---------- */
+function mixPart(x) {
+  const t = norm(x.t);
+  return G.find(g => g.br.toLowerCase() === x.br.toLowerCase() && (!x.l || norm(g.l) === norm(x.l)) && norm(g.t) === t && g.vs.some(v => v.a > 0))
+    || G.find(g => g.br.toLowerCase() === x.br.toLowerCase() && (!x.l || norm(g.l) === norm(x.l)) && norm(g.t) === t);
+}
+function renderMixes() {
+  if (!G.length) return;
+  const bowl = calc.bowl;
+  $('mixList').innerHTML = MIXES.map((m, i) => {
+    const parts = m.parts.map(x => ({ x, g: mixPart(x) }));
+    const ok = parts.filter(p => p.g && p.g.vs.some(v => v.a > 0));
+    if (ok.length < 2) return '';
+    const inCart = parts.every(p => !p.g || p.g.vs.some(v => cart[v.c]) || !p.g.vs.some(v => v.a > 0));
+    return `<div class="mx"><h4>${E(m.n)}</h4><div class="ds">${E(m.d)}</div><ul>${parts.map(p => {
+      const has = p.g && p.g.vs.some(v => v.a > 0);
+      return `<li class="${has ? '' : 'no'}"><i>${p.x.pct}%</i><b>${E(p.x.br)} ${E(p.g?.t || p.x.t)}</b><span>${has ? Math.round(bowl * p.x.pct / 100) + ' г' : 'нет'}</span></li>`; }).join('')}</ul>
+      <button class="btn${inCart ? ' ok' : ' pri'}" type="button" data-mix="${i}">${inCart ? 'Уже в брони ✓' : 'Добавить микс в бронь'}</button></div>`;
+  }).join('');
+  $('mixes').hidden = !$('mixList').innerHTML.trim();
+}
+function addMix(i) {
+  let n = 0;
+  MIXES[i].parts.forEach(x => {
+    const g = mixPart(x); if (!g || g.vs.some(v => cart[v.c])) return;
+    const v = g.vs.find(v => v.a > 0); if (!v) return;
+    cart[v.c] = 1; n++;
+  });
+  saveCart(); bar(); haptic();
+  toast(n ? `Добавлено ${n} ${plural(n, 'пачка', 'пачки', 'пачек')}` : 'Всё уже в брони');
+}
+
+/* ---------- Калькулятор ---------- */
+const hookahs = () => calc.hookahs || Math.max(1, Math.ceil(calc.people / 3));
+const cartGrams = () => Object.keys(cart).filter(c => byC[c]).reduce((a, c) => a + cart[c] * (byC[c].w || 0), 0);
+function calcHTML() {
+  const h = hookahs(), bowls = h * calc.hours, need = bowls * calc.bowl, have = cartGrams();
+  const st = (k, label, v, sub) => `<div class="cf">${label}<div class="cs"><button type="button" data-cc="${k}" data-d="-1" aria-label="Меньше">−</button><span>${v}</span><button type="button" data-cc="${k}" data-d="1" aria-label="Больше">+</button></div>${sub || ''}</div>`;
+  const n = w => Math.ceil(need / w), packs = `${n(25)} ${plural(n(25), 'пачка', 'пачки', 'пачек')} по 25 г, ${n(50)} по 50 г или ${n(100)} по 100 г`;
+  const cmp = have ? (have >= need
+    ? `<div>В брони ${have} г: <span class="ok">хватит</span>, это ${Math.floor(have / calc.bowl)} ${plural(Math.floor(have / calc.bowl), 'забивка', 'забивки', 'забивок')}.</div>`
+    : `<div>В брони ${have} г: <span class="no">не хватит ещё ${need - have} г</span>.</div>`) : '';
+  return `<div class="cg">${st('people', 'Гостей', calc.people)}${st('hookahs', calc.hookahs ? 'Кальянов' : 'Кальянов, 1 на троих', h)}${st('hours', 'Часов', calc.hours)}${st('bowl', 'Грамм на забивку', calc.bowl)}</div>
+    <div class="cr">Нужно примерно <b>${need} г</b><div>${bowls} ${plural(bowls, 'забивка', 'забивки', 'забивок')}. Это ${packs}.</div>${cmp}</div>`;
+}
+function renderCalc() { $('calcBox').innerHTML = calcHTML(); if ($('calcCart')) $('calcCart').innerHTML = calcHTML(); }
+function calcStep(k, d) {
+  const lim = { people: [1, 40], hookahs: [1, 15], hours: [1, 12], bowl: [10, 30] }[k];
+  const cur = k === 'hookahs' ? hookahs() : calc[k];
+  calc[k] = Math.max(lim[0], Math.min(lim[1], cur + d));
+  KLAPI.store(CALK, JSON.stringify(calc)); haptic(); renderCalc(); renderMixes();
+}
+
 function act() {
   const t = [];
   if (f.br) t.push(['br', '', f.br]);
@@ -195,11 +307,12 @@ function cartSum() { const ids = Object.keys(cart).filter(c => byC[c]); return [
 function bar() {
   const [, n, sum] = cartSum();
   $('tabCart').classList.toggle('on', n > 0);
-  $('cartTxt').innerHTML = n ? `${n} шт <b>${rub(sum)}</b>` : 'Бронь пуста';
+  $('cartTxt').innerHTML = n ? `${n} шт <b>${rub(sum)}</b>` : 'Бронь пуста';
 }
 function change(c, d) {
   const p = byC[c]; if (!p) return;
   const n = Math.max(0, Math.min(p.a, (cart[c] || 0) + d));
+  if (d > 0 && n === (cart[c] || 0)) toast('Больше нет в наличии');
   if (n) cart[c] = n; else delete cart[c];
   saveCart(); bar(); haptic();
 }
@@ -210,8 +323,9 @@ function openSheet(m) { sheetMode = m; $('sheet').classList.add('on'); document.
 function closeSheet() { sheetMode = ''; $('sheet').classList.remove('on'); document.body.style.overflow = ''; TG?.BackButton?.hide(); TG?.MainButton?.hide(); render(); }
 function filterView() {
   const pool = base(true), cnt = g => pool.filter(p => p.g.includes(g)).length;
-  const groups = KL.FLAVORS.filter(g => P.some(p => p.g.includes(g)));
-  const brands = [...new Set(P.map(p => p.br))], str = [...new Set(P.map(p => p.s).filter(Boolean))];
+  const groups = KL.FLAVORS.filter(g => G.some(p => p.g.includes(g)));
+  const brands = [...new Set(G.map(p => p.br))], have = new Set(G.map(p => p.s).filter(Boolean));
+  const str = KL.STRENGTHS.filter(s => have.has(s)).concat([...have].filter(s => !KL.STRENGTHS.includes(s)));
   const chip = (k, v, label, on, pre, post) => `<button class="chip" type="button" data-k="${k}" data-v="${E(v)}" aria-pressed="${on}">${pre || ''}${E(label)}${post || ''}</button>`;
   $('panel').innerHTML = `<div class="grab"></div><div class="ph"><h2 id="sheetT">Фильтры</h2><button class="x" type="button" data-close aria-label="Закрыть">×</button></div>
     <h3>Вкус, можно несколько</h3><div class="chips">${groups.map(g => chip('g', g, g, f.g.includes(g), `<i style="--c:${fc(g)}"></i>`, ` <small>${cnt(g)}</small>`)).join('')}</div>
@@ -226,11 +340,12 @@ function cartView(msg, short) {
   if (!ids.length) { if (sheetMode === 'c') closeSheet(); return; }
   const sh = {}; (short || []).forEach(x => sh[x.c] = x.a);
   const u = TG?.initDataUnsafe?.user, tgName = u ? [u.first_name, u.last_name].filter(Boolean).join(' ') : '';
-  const prevName = $('name')?.value, prevCm = $('cm')?.value;
+  const prevName = $('name')?.value, prevCm = $('cm')?.value, calcOpen = $('calcDet')?.open;
   $('panel').innerHTML = `<div class="grab"></div><div class="ph"><h2 id="sheetT">Твоя бронь</h2><button class="x" type="button" data-close aria-label="Закрыть">×</button></div>
-    ${ids.map(c => { const p = byC[c]; return `<div class="ln"><div><div class="nm">${E(p.br)} ${E(p.t)}</div><div class="ds">${E(p.w)} г · ${rub(p.p)}</div>
+    ${ids.map(c => { const p = byC[c]; return `<div class="ln"><div><div class="nm">${E(p.br)} ${E(p.t)}</div><div class="ds">${E(p.w)} г · ${rub(p.p)}</div>
       ${c in sh ? `<div class="warn">Осталось ${sh[c]}</div>` : ''}</div>${ctl(p)}</div>`; }).join('')}
-    <div class="tot"><span>Итого</span><span>${rub(sum)}</span></div>
+    <div class="tot"><span>Итого · ${cartGrams()} г</span><span>${rub(sum)}</span></div>
+    <details id="calcDet"${calcOpen ? ' open' : ''} style="margin-bottom:6px"><summary class="lnk" style="cursor:pointer">Хватит ли на компанию? Посчитать</summary><div class="calc" id="calcCart" style="margin-top:10px">${calcHTML()}</div></details>
     <form id="form"><label for="name">Как тебя зовут</label><input class="in" id="name" maxlength="60" required autocomplete="given-name" value="${E(prevName ?? (KLAPI.store(NK) || tgName))}">
     <label for="cm">Комментарий, если нужен</label><textarea class="in" id="cm" maxlength="200" placeholder="Когда удобно забрать">${E(prevCm || '')}</textarea>
     ${msg ? `<p class="err">${E(msg)}</p>` : ''}<button class="btn pri" style="width:100%;margin-top:16px" id="send" type="submit"${TG ? ' hidden' : ''}>Забронировать</button></form>`;
@@ -239,8 +354,8 @@ function cartView(msg, short) {
 }
 function doneView(id, items) {
   TG?.MainButton?.hide();
-  $('panel').innerHTML = `<div class="done"><div class="grab"></div><p>Бронь оформлена. Назови этот номер при получении:</p><div class="num">№ ${E(id)}</div>
-    <p class="ds">${items.map(([p, n]) => E(p.br + ' ' + p.t) + ' × ' + n).join('<br>')}</p>
+  $('panel').innerHTML = `<div class="done"><div class="grab"></div><p>Бронь оформлена. Назови этот номер при получении:</p><div class="num">№ ${E(id)}</div>
+    <p class="ds">${items.map(([p, n]) => E(p.br + ' ' + p.t + ' ' + p.w + ' г') + ' × ' + n).join('<br>')}</p>
     <button class="btn pri" style="width:100%" type="button" data-close>Готово</button></div>`;
   sheetMode = 'd';
   try { TG?.HapticFeedback?.notificationOccurred('success'); } catch (e) {}
@@ -263,8 +378,9 @@ async function submit() {
 }
 
 function apply(r) {
-  P = r.products.map(p => Object.assign(p, { g: Array.isArray(p.g) ? p.g : String(p.g || '').split(/\s*,\s*/).filter(Boolean) }));
+  P = r.products.map(p => Object.assign(p, { s: p.s || KL.strengthOf(p), g: Array.isArray(p.g) ? p.g : String(p.g || '').split(/\s*,\s*/).filter(Boolean) }));
   byC = {}; P.forEach(p => byC[p.c] = p);
+  group();
   act(); if (sheetMode !== 'd') render(); bar();
 }
 async function load() {
@@ -277,6 +393,8 @@ async function load() {
 
 document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.cc) { calcStep(b.dataset.cc, +b.dataset.d); return; }
+  if (b.dataset.mix) { addMix(+b.dataset.mix); render(); return; }
   if (b.dataset.d) { change(b.dataset.c, +b.dataset.d); if (sheetMode === 'c') cartView(); else render(); return; }
   if (b.dataset.k) {
     const k = b.dataset.k, v = b.dataset.v;
@@ -289,18 +407,23 @@ document.addEventListener('click', e => {
   if (b.id === 'fReset') { f = { br: '', s: '', g: [], sort: 'br' }; act(); render(); filterView(); return; }
   if (b.hasAttribute('data-close')) { closeSheet(); return; }
   if (b.id === 'tabFil') filterView();
-  if (b.id === 'tabCart') { if (cartSum()[1]) cartView(); }
+  if (b.id === 'tabCart') { if (cartSum()[1]) cartView(); else toast('Бронь пуста. Нажми «+» у вкуса'); }
   if (b.id === 'tabCat') { if (sheetMode) closeSheet(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+  if (b.id === 'tabMix') { if (sheetMode) closeSheet(); $('mixes').scrollIntoView({ behavior: 'smooth' }); }
   if (b.id === 'qx') { $('q').value = ''; $('qx').hidden = true; render(); $('q').focus(); }
 });
 $('sheet').addEventListener('click', e => { if (e.target.id === 'sheet') closeSheet(); });
 document.addEventListener('submit', e => { if (e.target.id === 'form') { e.preventDefault(); submit(); } });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && sheetMode) closeSheet(); });
 document.addEventListener('toggle', e => { const d = e.target; if (d.classList?.contains('brand') && !auto) { if (d.open) openB.add(d.dataset.b); else openB.delete(d.dataset.b); } }, true);
+// Без зума: iOS игнорирует user-scalable, поэтому глушим жесты щипка
+['gesturestart', 'gesturechange'].forEach(t => document.addEventListener(t, e => e.preventDefault(), { passive: false }));
+document.addEventListener('touchmove', e => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
 $('q').addEventListener('input', () => { $('qx').hidden = !$('q').value; render(); });
 if (TG) {
   TG.ready(); TG.expand();
   try { TG.setHeaderColor('#2b1838'); } catch (e) {}
+  try { TG.disableVerticalSwipes?.(); } catch (e) {}
   TG.BackButton.onClick(closeSheet);
   TG.MainButton.setParams({ color: '#ff5a3c', text_color: '#ffffff' });
   TG.MainButton.onClick(submit);

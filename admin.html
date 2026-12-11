@@ -113,7 +113,9 @@ const rub = n => Math.round(n).toLocaleString('ru-RU') + ' ₽';
 const fmt = n => Math.round(n).toLocaleString('ru-RU');
 const SC = { 'Новая': '#ff5a3c', 'Собрана': '#d99a00', 'Передана': '#1f8a4c', 'Отменена': '#8a8190' };
 const WH = KL.WH;
-let S = { products: [], orders: [], journal: [] }, idx = {}, open = null, picked = {}, showAll = {};
+let S = { products: [], orders: [], journal: [] }, idx = {}, open = null, picked = {}, pickedU = {}, showAll = {};
+const find = v => KL.findByScan(S.products, idx, v);
+const isUnit = (v, p) => v !== p.c && v !== p.b;
 
 function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 2600); }
 function ask(html, onOk, okText) {
@@ -138,7 +140,7 @@ async function refresh(what) {
   }
   return true;
 }
-const pName = c => { const p = idx[c]; return p ? `${p.br} ${p.t}` : c; };
+const pName = c => { const p = idx[c]; return p ? `${p.br} ${p.t} ${p.w} г` : c; };
 const orderSum = o => o.items.filter(i => i.st !== 'отменена').reduce((a, i) => a + i.q * (idx[i.c]?.p || 0), 0);
 const orderN = o => o.items.filter(i => i.st !== 'отменена').reduce((a, i) => a + i.q, 0);
 
@@ -168,7 +170,8 @@ function drawer() {
     ${live ? `<div class="scanbox"><label class="note" for="pick">Сканируй товары при сборке</label><input class="in" style="width:100%;margin-top:6px" id="pick" autocomplete="off" placeholder="Штрихкод или код"><div class="last" id="pickMsg"></div></div>` : ''}
     <div class="scroll"><table><thead><tr><th>Товар</th><th class="n">Цена</th><th class="n">Кол-во</th>${live ? '<th class="n">Собрано</th>' : ''}</tr></thead><tbody>
     ${items.map(i => { const p = idx[i.c], pk = picked[o.id]?.[i.c] || 0;
-      return `<tr class="${live && pk >= i.q ? 'ok' : ''}"><td>${E(pName(i.c))}<div class="code">${E(i.c)} · Дом ${p?.dom ?? '?'}, Офис ${p?.off ?? '?'}</div></td><td class="n">${rub(p?.p || 0)}</td>
+      const us = live ? (pickedU[o.id] || []).filter(u => find(u)?.c === i.c) : String(i.u || '').split(/\s+/).filter(Boolean);
+      return `<tr class="${live && pk >= i.q ? 'ok' : ''}"><td>${E(pName(i.c))}<div class="code">${E(i.c)} · Дом ${p?.dom ?? '?'}, Офис ${p?.off ?? '?'}</div>${us.length ? `<div class="code">Экземпляры: ${us.map(E).join(', ')}</div>` : ''}</td><td class="n">${rub(p?.p || 0)}</td>
       <td class="n">${live ? `<input class="qty" type="number" min="0" value="${i.q}" data-q="${E(i.c)}" aria-label="Количество">` : i.q}</td>${live ? `<td class="n">${pk}/${i.q}</td>` : ''}</tr>`; }).join('')}
     </tbody></table></div>
     <p style="display:flex;justify-content:space-between"><b>${orderN(o)} шт</b><b>${rub(orderSum(o))}</b></p>
@@ -180,17 +183,18 @@ function drawer() {
 }
 async function setStatus(id, to, wh) {
   const o = S.orders.find(x => String(x.id) === String(id)); if (!o) return;
-  const go = async () => { const r = await api('setStatus', { id, status: to, wh }); if (r.ok) { toast(`№ ${id}: ${to}`); await refresh(); viewOrders(); drawer(); } };
+  const go = async () => { const r = await api('setStatus', { id, status: to, wh, units: to === 'Передана' ? (pickedU[id] || []) : undefined }); if (r.ok) { toast(`№ ${id}: ${to}`); await refresh(); viewOrders(); drawer(); } };
   if (to === 'Передана') ask(`<h2>Списать бронь № ${id}?</h2><p>${orderN(o)} шт на ${rub(orderSum(o))} спишутся со склада «${E(wh)}». Если там не хватит, остаток возьмётся с другого склада.</p>`, go, 'Списать');
   else if (to === 'Отменена') ask(`<h2>Отменить бронь № ${id}?</h2><p>Товары вернутся в доступные.</p>`, go, 'Отменить бронь');
   else go();
 }
 function onPick(v) {
-  const o = S.orders.find(x => String(x.id) === String(open)), p = idx[v];
+  const o = S.orders.find(x => String(x.id) === String(open)), p = find(v);
   const it = p && o.items.find(i => i.c === p.c && i.st === 'активна');
-  const pk = picked[o.id] = picked[o.id] || {};
+  const pk = picked[o.id] = picked[o.id] || {}, pu = pickedU[o.id] = pickedU[o.id] || [];
   if (!p) { $('pickMsg').innerHTML = `<span class="neg">Код ${E(v)} не найден</span>`; return; }
   if (!it) { $('pickMsg').innerHTML = `<span class="neg">${E(pName(p.c))} нет в этой брони</span>`; return; }
+  if (isUnit(v, p)) { if (pu.includes(v)) { $('pickMsg').innerHTML = `<span class="neg">Этот экземпляр уже отсканирован</span>`; return; } pu.push(v); }
   pk[p.c] = (pk[p.c] || 0) + 1;
   drawer();
   const extra = pk[p.c] > it.q;
@@ -233,8 +237,9 @@ function loadDraft(m) { try { D = JSON.parse(KLAPI.store(dKey(m)) || 'null'); } 
 const saveDraft = () => KLAPI.store(dKey(mode), JSON.stringify(D));
 function addCode(v, q) {
   v = String(v).trim(); if (!v) return null; q = q == null ? 1 : q;
-  const p = idx[v];
+  const p = find(v);
   if (!p) { D.unknown[v] = (D.unknown[v] || 0) + q; return null; }
+  if (isUnit(v, p)) { D.units = D.units || []; if (D.units.includes(v)) { return { dup: true }; } D.units.push(v); }
   if (!(p.c in D.counts)) D.order.unshift(p.c);
   D.counts[p.c] = (D.counts[p.c] || 0) + q; return p;
 }
@@ -255,7 +260,7 @@ function viewScan(m) {
   if ($('to')) $('to').onchange = e => { D.to = e.target.value; saveDraft(); };
   if ($('full')) $('full').onchange = e => { D.full = e.target.checked; saveDraft(); drawScan(); };
   $('sc').addEventListener('keydown', e => { if (e.key !== 'Enter') return; e.preventDefault(); const v = e.target.value; e.target.value = ''; const p = addCode(v);
-    $('last').innerHTML = p ? `<span class="pos">+1 ${E(p.br + ' ' + p.t)} → ${D.counts[p.c]}</span>` : v.trim() ? `<span class="neg">Код ${E(v)} не найден</span>` : ''; saveDraft(); drawScan(); });
+    $('last').innerHTML = p?.dup ? '<span class="neg">Этот экземпляр уже отсканирован</span>' : p ? `<span class="pos">+1 ${E(p.br + ' ' + p.t)} → ${D.counts[p.c]}</span>` : v.trim() ? `<span class="neg">Код ${E(v)} не найден</span>` : ''; saveDraft(); drawScan(); });
   $('pasteGo').onclick = () => { $('paste').value.split(/\r?\n/).forEach(l => { const [c, q] = l.trim().split(/[;\t ,]+/); if (c) addCode(c, q ? Math.max(0, parseInt(q, 10) || 0) : 1); }); $('paste').value = ''; saveDraft(); drawScan(); };
   $('clear').onclick = () => ask('<h2>Очистить список?</h2><p>Отсканированное пропадёт.</p>', () => { KLAPI.store(dKey(m), null); viewScan(m); }, 'Очистить');
   $('apply').onclick = applyScan;

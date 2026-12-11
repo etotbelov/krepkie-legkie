@@ -35,9 +35,28 @@ var KL = (function () {
     return FLAV.filter(function (x) { return x[1].test(t); }).map(function (x) { return x[0]; });
   }
 
+  // Крепость по умолчанию по бренду и линейке. Колонка «Крепость» в таблице важнее.
+  var STRENGTHS = ['Лёгкая', 'Средняя', 'Выше средней', 'Крепкая'];
+  var STR = { 'afzal': 'Лёгкая', 'blackburn': 'Крепкая', 'chabacco': 'Средняя', 'chabacco|medium': 'Средняя', 'chabacco|strong': 'Крепкая',
+    'darkside': 'Крепкая', 'duft': 'Выше средней', 'duft|all-in': 'Средняя', 'duft|checkmate': 'Средняя', 'element': 'Средняя', 'element|вода': 'Средняя',
+    'element|воздух': 'Лёгкая', 'element|земля': 'Выше средней', 'musthave': 'Выше средней', 'smoke angels': 'Средняя', 'tabu': 'Лёгкая', 'хулиган': 'Выше средней' };
+  function strengthOf(p) {
+    var s = String(p.s || '').trim(); if (s) return s;
+    var b = String(p.br || '').trim().toLowerCase(), l = String(p.l || '').trim().toLowerCase();
+    return STR[b + '|' + l] || STR[b] || '';
+  }
+
   function int(v) { var n = Math.floor(Number(v)); return isFinite(n) ? n : 0; }
   function err(m) { return { ok: false, error: m }; }
   function index(s) { var m = {}; s.products.forEach(function (p) { m[p.c] = p; }); s.products.forEach(function (p) { if (p.b && !m[p.b]) m[p.b] = p; }); return m; }
+  // Код со сканера: точный код/штрихкод или длинный код экземпляра, внутри которого есть штрихкод товара.
+  function findByScan(products, m, v) {
+    v = String(v || '').trim(); if (!v) return null;
+    if (m[v]) return m[v];
+    var best = null;
+    products.forEach(function (p) { var b = String(p.b || ''); if (b.length >= 8 && v.indexOf(b) >= 0 && (!best || b.length > best.b.length)) best = p; });
+    return best;
+  }
   function reserved(s) {
     var r = {};
     s.orders.forEach(function (o) { o.items.forEach(function (it) { if (it.st === 'активна') r[it.c] = (r[it.c] || 0) + it.q; }); });
@@ -52,7 +71,7 @@ var KL = (function () {
   function resolve(s, counts) {
     var m = index(s), out = {}, unknown = [];
     Object.keys(counts || {}).forEach(function (k) {
-      var p = m[String(k).trim()], q = int(counts[k]);
+      var p = findByScan(s.products, m, k), q = int(counts[k]);
       if (!p) { unknown.push(k); return; }
       out[p.c] = (out[p.c] || 0) + q;
     });
@@ -63,7 +82,7 @@ var KL = (function () {
     catalog: function (s) {
       var r = reserved(s);
       return { ok: true, products: s.products.filter(function (p) { return p.show !== false; }).map(function (p) {
-        return { c: p.c, br: p.br, l: p.l, w: p.w, t: shortTitle(p.n, p.br, p.l), f: p.f, p: p.p, s: p.s, g: flavorGroups(p), ph: p.ph, a: Math.max(0, avail(p, r)) };
+        return { c: p.c, br: p.br, l: p.l, w: p.w, t: shortTitle(p.n, p.br, p.l), f: p.f, p: p.p, s: strengthOf(p), g: flavorGroups(p), ph: p.ph, a: Math.max(0, avail(p, r)) };
       }) };
     },
 
@@ -94,7 +113,7 @@ var KL = (function () {
       var r = reserved(s);
       return { ok: true, products: s.products.map(function (p) {
         var o = {}; for (var k in p) o[k] = p[k];
-        o.t = shortTitle(p.n, p.br, p.l); o.res = r[p.c] || 0; return o;
+        o.t = shortTitle(p.n, p.br, p.l); o.str = strengthOf(p); o.res = r[p.c] || 0; return o;
       }) };
     },
 
@@ -111,8 +130,11 @@ var KL = (function () {
       if (to === 'Передана') {
         var w = a.wh || o.wh || WH[0], k = whKey(w), k2 = k === 'dom' ? 'off' : 'dom', m = index(s);
         o.wh = w;
+        var units = {};
+        (a.units || []).forEach(function (u) { var p = findByScan(s.products, m, u); if (p) (units[p.c] = units[p.c] || []).push(String(u).trim()); });
         o.items.forEach(function (it) {
           if (it.st !== 'активна') return;
+          if (units[it.c]) it.u = units[it.c].join(' ');
           var p = m[it.c];
           if (p) {
             var take = Math.min(Math.max(p[k], 0), it.q), rest = it.q - take;
@@ -186,5 +208,5 @@ var KL = (function () {
     try { return f(s, a, now); } catch (e) { return err(String(e && e.message || e)); }
   }
 
-  return { run: run, shortTitle: shortTitle, flavorGroups: flavorGroups, FLAVORS: FLAV.map(function (x) { return x[0]; }), ADMIN: ADMIN, WRITE: WRITE, WH: WH, STATUSES: STATUSES };
+  return { run: run, shortTitle: shortTitle, strengthOf: strengthOf, findByScan: findByScan, index: index, STRENGTHS: STRENGTHS, flavorGroups: flavorGroups, FLAVORS: FLAV.map(function (x) { return x[0]; }), ADMIN: ADMIN, WRITE: WRITE, WH: WH, STATUSES: STATUSES };
 })();
