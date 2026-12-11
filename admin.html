@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Крепкие лёгкие, админка</title>
+<meta name="claude:search" content="Админка учёта для небольшого склада кальянных смесей. Канбан броней со статусами новая, собрана, передана, таблица остатков по двум складам, инвентаризация, приход и перемещение по сканеру штрихкодов, журнал движений. Похоже на простую CRM и складскую программу.">
+<meta name="theme-color" content="#2b1838">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Unbounded:wght@600;700&family=Manrope:wght@400;600;700&display=swap">
+<style>
+/* VOICE work, спокойный складской инструмент для ПК
+   IDEA доска заказов на стене склада плюс амбарная книга остатков
+   PICTURE канбан из колонок статусов, карточки как бланки заказов
+   COLOUR слива #2b1838 в шапке, белый фон, коралл #ff5a3c для действий, по цвету на каждый статус
+   TYPE Unbounded для заголовков и цифр + Manrope для текста и таблиц
+   LAYOUT шапка с вкладками, под ней рабочая область на всю ширину, карточка брони открывается панелью справа */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#141017);--ink:light-dark(#1d1622,#f3edf6);--mut:light-dark(#6c6273,#a99fb0);--plum:#2b1838;--soft:light-dark(#f5f0f7,#1e1724);--line:light-dark(#e4dce8,#30263a);--acc:#ff5a3c;--card:light-dark(#fff,#1b1520);--ok:light-dark(#1f8a4c,#4cc283);--bad:light-dark(#c62d16,#ff7a62)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--ink);font:15px/1.45 Manrope,system-ui,sans-serif;overflow-x:clip}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.top{background:var(--plum);color:#fff;padding:14px max(2vw,16px) 0;display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px 28px}
+h1{font:700 22px/1.1 Unbounded,sans-serif;letter-spacing:-.02em;margin:0 0 14px}
+nav{display:flex;gap:4px;flex-wrap:wrap}
+nav a{color:#d9c8e4;text-decoration:none;font-weight:700;padding:10px 14px;border-radius:12px 12px 0 0}
+nav a[aria-current=page]{background:var(--bg);color:var(--ink)}
+.right{margin-left:auto;margin-bottom:12px;display:flex;gap:8px;align-items:center;font-size:13px;color:#ffd2c8}
+.right button{height:34px;border-radius:10px;border:1px solid #5a3e6e;background:transparent;color:#fff;padding:0 12px}
+main{padding:20px max(2vw,16px) 40px}
+h2{font:700 20px/1.2 Unbounded,sans-serif;letter-spacing:-.02em;margin:0 0 14px}
+.btn{height:40px;border-radius:10px;border:1px solid var(--line);background:var(--card);padding:0 14px;font-weight:700;white-space:nowrap}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+.btn.ghost{background:transparent}
+.btn:disabled{opacity:.5;cursor:default}
+.in{height:40px;border-radius:10px;border:1px solid var(--line);background:var(--card);padding:0 12px;font-size:15px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:14px}
+.board{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;align-items:start}
+@media(max-width:900px){.board{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.col{background:var(--soft);border-radius:16px;padding:12px;min-height:200px}
+.col.drop{outline:2px dashed var(--acc)}
+.col h3{margin:0 0 10px;font:700 15px Unbounded,sans-serif;display:flex;justify-content:space-between;align-items:center}
+.col h3 span{font:700 13px Manrope,sans-serif;color:var(--mut)}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:8px;background:var(--c)}
+.oc{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--c);border-radius:12px;padding:10px 12px;margin-bottom:8px;cursor:pointer;display:block;width:100%;text-align:left}
+.oc:hover{border-color:var(--c)}
+.oc b{font:700 15px Unbounded,sans-serif}
+.oc .who{font-weight:700}
+.oc .sm{font-size:13px;color:var(--mut);display:flex;justify-content:space-between;gap:8px}
+.more{font-size:13px;color:var(--mut);background:none;border:0;padding:6px 0;text-decoration:underline}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:18px}
+.tile{background:var(--soft);border-radius:14px;padding:12px 14px}
+.tile div{font-size:13px;color:var(--mut)}
+.tile b{font:700 22px/1.2 Unbounded,sans-serif;white-space:nowrap}
+.scroll{overflow-x:auto;border:1px solid var(--line);border-radius:14px}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+th{background:var(--soft);font-size:13px;color:var(--mut);position:sticky;top:0}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+tr:last-child td{border-bottom:0}
+.neg{color:var(--bad);font-weight:700}.pos{color:var(--ok);font-weight:700}
+.code{font-size:12px;color:var(--mut);white-space:nowrap}
+.scan{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:16px;align-items:start}
+@media(max-width:900px){.scan{grid-template-columns:minmax(0,1fr)}}
+.scanbox{background:var(--soft);border-radius:16px;padding:16px;margin-bottom:14px}
+.scanbox input.big{width:100%;height:56px;font-size:20px;border-radius:12px;border:2px solid var(--acc);background:var(--card);padding:0 16px}
+.last{min-height:24px;margin-top:8px;font-weight:700}
+.side{background:var(--soft);border-radius:16px;padding:16px}
+.side textarea{width:100%;height:140px;border-radius:10px;border:1px solid var(--line);background:var(--card);padding:10px;font-size:14px;resize:vertical}
+.qty{width:72px;height:34px;border-radius:8px;border:1px solid var(--line);background:var(--card);text-align:right;padding:0 8px}
+.x{border:0;background:none;color:var(--mut);font-size:18px;width:32px;height:32px}
+.note{font-size:13px;color:var(--mut)}
+.drawer{position:fixed;top:0;right:0;bottom:0;width:min(520px,100%);background:var(--bg);box-shadow:-8px 0 30px rgb(0 0 0/.25);transform:translateX(105%);transition:transform .2s;overflow:auto;padding:20px;z-index:4}
+.drawer.on{transform:none}
+.drawer .hd{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.drawer h2{margin:0}
+.pill{display:inline-block;border-radius:20px;padding:3px 10px;font-size:13px;font-weight:700;color:#fff;background:var(--c)}
+.ok td{background:color-mix(in srgb,var(--ok) 10%,transparent)}
+.modal{position:fixed;inset:0;background:rgb(20 10 25/.55);display:none;align-items:center;justify-content:center;z-index:6;padding:16px}
+.modal.on{display:flex}
+.modal>div{background:var(--bg);border-radius:18px;padding:22px;max-width:460px;width:100%}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 18px;border-radius:12px;font-weight:700;display:none;z-index:7;max-width:90vw}
+.toast.on{display:block}
+.login{max-width:380px;margin:60px auto;display:grid;gap:12px}
+@media(prefers-reduced-motion:reduce){.drawer{transition:none}}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>Крепкие лёгкие</h1>
+  <nav id="nav">
+    <a href="#orders">Брони</a><a href="#stock">Остатки</a><a href="#inventory">Инвентаризация</a><a href="#receive">Приход</a><a href="#move">Перемещение</a><a href="#journal">Журнал</a>
+  </nav>
+  <div class="right" id="right"></div>
+</header>
+<main id="main"><p class="note">Загружаю…</p></main>
+<aside class="drawer" id="drawer" aria-label="Бронь"></aside>
+<div class="modal" id="modal" role="dialog" aria-modal="true"><div id="modalBody"></div></div>
+<div class="toast" id="toast" role="status"></div>
+
+<script src="config.js"></script>
+<script src="logic.js"></script>
+<script src="api.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const E = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const rub = n => Math.round(n).toLocaleString('ru-RU') + ' ₽';
+const fmt = n => Math.round(n).toLocaleString('ru-RU');
+const SC = { 'Новая': '#ff5a3c', 'Собрана': '#d99a00', 'Передана': '#1f8a4c', 'Отменена': '#8a8190' };
+const WH = KL.WH;
+let S = { products: [], orders: [], journal: [] }, idx = {}, open = null, picked = {}, showAll = {};
+
+function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 2600); }
+function ask(html, onOk, okText) {
+  $('modalBody').innerHTML = html + `<div class="row" style="margin:18px 0 0;justify-content:flex-end"><button class="btn ghost" type="button" id="mNo">Отмена</button><button class="btn pri" type="button" id="mOk">${E(okText || 'Да')}</button></div>`;
+  $('modal').classList.add('on'); $('mOk').focus();
+  $('mNo').onclick = () => $('modal').classList.remove('on');
+  $('mOk').onclick = () => { $('modal').classList.remove('on'); onOk(); };
+}
+async function api(action, data) {
+  const r = await KLAPI.call(action, data);
+  if (!r.ok && r.auth) { KLAPI.setKey(''); login(); }
+  else if (!r.ok) toast(r.error || 'Ошибка');
+  return r;
+}
+async function refresh(what) {
+  const need = what || ['stock', 'orders'];
+  for (const w of need) {
+    const r = await api(w); if (!r.ok) return false;
+    if (w === 'stock') { S.products = r.products; idx = {}; S.products.forEach(p => { idx[p.c] = p; }); S.products.forEach(p => { if (p.b && !idx[p.b]) idx[p.b] = p; }); }
+    if (w === 'orders') S.orders = r.orders;
+    if (w === 'journal') S.journal = r.journal;
+  }
+  return true;
+}
+const pName = c => { const p = idx[c]; return p ? `${p.br} ${p.t}` : c; };
+const orderSum = o => o.items.filter(i => i.st !== 'отменена').reduce((a, i) => a + i.q * (idx[i.c]?.p || 0), 0);
+const orderN = o => o.items.filter(i => i.st !== 'отменена').reduce((a, i) => a + i.q, 0);
+
+/* ---------- Брони ---------- */
+function viewOrders() {
+  const by = {}; KL.STATUSES.forEach(s => by[s] = []); S.orders.forEach(o => (by[o.st] || (by[o.st] = [])).push(o));
+  $('main').innerHTML = `<div class="row"><h2 style="margin:0">Брони</h2><span class="note">Перетащи карточку в другую колонку или открой её. Сканер в карточке помогает собрать.</span>
+    <span style="margin-left:auto" class="note">Склад сборки по умолчанию</span><select class="in" id="defWh">${WH.map(w => `<option>${w}</option>`).join('')}</select></div>
+    <div class="board">${KL.STATUSES.map(s => { const list = by[s], lim = (s === 'Передана' || s === 'Отменена') && !showAll[s] ? 12 : 1e9;
+      return `<section class="col" data-st="${s}" style="--c:${SC[s]}"><h3><span style="font:inherit;color:inherit"><i class="dot"></i>${s}</span><span>${list.length}</span></h3>
+      ${list.slice(0, lim).map(o => `<button class="oc" type="button" draggable="${s === 'Новая' || s === 'Собрана'}" data-o="${o.id}" style="--c:${SC[s]}">
+        <div class="sm"><b>№ ${o.id}</b><span>${E(o.d)}</span></div><div class="who">${E(o.name)}</div>
+        <div class="sm"><span>${orderN(o)} шт${o.wh ? ' · ' + E(o.wh) : ''}</span><span>${rub(orderSum(o))}</span></div></button>`).join('') || '<p class="note">Пусто</p>'}
+      ${list.length > lim ? `<button class="more" type="button" data-all="${s}">Показать все ${list.length}</button>` : ''}</section>`; }).join('')}</div>`;
+  const dw = KLAPI.store('kl-defwh'); if (dw) $('defWh').value = dw;
+  $('defWh').onchange = e => KLAPI.store('kl-defwh', e.target.value);
+}
+function drawer() {
+  const o = S.orders.find(x => String(x.id) === String(open));
+  if (!o) { $('drawer').classList.remove('on'); return; }
+  const live = o.st === 'Новая' || o.st === 'Собрана';
+  const items = o.items.filter(i => i.st !== 'отменена');
+  const wh = o.wh || $('defWh')?.value || WH[0];
+  $('drawer').innerHTML = `<div class="hd"><div><h2>№ ${o.id}, ${E(o.name)}</h2><p class="note">${E(o.d)} · <span class="pill" style="--c:${SC[o.st]}">${o.st}</span>${o.wh ? ' · склад ' + E(o.wh) : ''}</p></div>
+    <button class="btn ghost" type="button" id="dClose" aria-label="Закрыть">×</button></div>
+    ${o.cm ? `<p><b>Комментарий:</b> ${E(o.cm)}</p>` : ''}
+    ${live ? `<div class="scanbox"><label class="note" for="pick">Сканируй товары при сборке</label><input class="in" style="width:100%;margin-top:6px" id="pick" autocomplete="off" placeholder="Штрихкод или код"><div class="last" id="pickMsg"></div></div>` : ''}
+    <div class="scroll"><table><thead><tr><th>Товар</th><th class="n">Цена</th><th class="n">Кол-во</th>${live ? '<th class="n">Собрано</th>' : ''}</tr></thead><tbody>
+    ${items.map(i => { const p = idx[i.c], pk = picked[o.id]?.[i.c] || 0;
+      return `<tr class="${live && pk >= i.q ? 'ok' : ''}"><td>${E(pName(i.c))}<div class="code">${E(i.c)} · Дом ${p?.dom ?? '?'}, Офис ${p?.off ?? '?'}</div></td><td class="n">${rub(p?.p || 0)}</td>
+      <td class="n">${live ? `<input class="qty" type="number" min="0" value="${i.q}" data-q="${E(i.c)}" aria-label="Количество">` : i.q}</td>${live ? `<td class="n">${pk}/${i.q}</td>` : ''}</tr>`; }).join('')}
+    </tbody></table></div>
+    <p style="display:flex;justify-content:space-between"><b>${orderN(o)} шт</b><b>${rub(orderSum(o))}</b></p>
+    ${live ? `<div class="row"><label class="note" for="oWh">Склад</label><select class="in" id="oWh">${WH.map(w => `<option${w === wh ? ' selected' : ''}>${w}</option>`).join('')}</select></div>
+    <div class="row">${o.st === 'Новая' ? '<button class="btn pri" type="button" data-to="Собрана">Собрана</button>' : '<button class="btn" type="button" data-to="Новая">Вернуть в новые</button>'}
+    <button class="btn pri" type="button" data-to="Передана">Передана, списать</button><button class="btn ghost" type="button" data-to="Отменена">Отменить бронь</button></div>` : ''}`;
+  $('drawer').classList.add('on');
+  $('pick')?.focus();
+}
+async function setStatus(id, to, wh) {
+  const o = S.orders.find(x => String(x.id) === String(id)); if (!o) return;
+  const go = async () => { const r = await api('setStatus', { id, status: to, wh }); if (r.ok) { toast(`№ ${id}: ${to}`); await refresh(); viewOrders(); drawer(); } };
+  if (to === 'Передана') ask(`<h2>Списать бронь № ${id}?</h2><p>${orderN(o)} шт на ${rub(orderSum(o))} спишутся со склада «${E(wh)}». Если там не хватит, остаток возьмётся с другого склада.</p>`, go, 'Списать');
+  else if (to === 'Отменена') ask(`<h2>Отменить бронь № ${id}?</h2><p>Товары вернутся в доступные.</p>`, go, 'Отменить бронь');
+  else go();
+}
+function onPick(v) {
+  const o = S.orders.find(x => String(x.id) === String(open)), p = idx[v];
+  const it = p && o.items.find(i => i.c === p.c && i.st === 'активна');
+  const pk = picked[o.id] = picked[o.id] || {};
+  if (!p) { $('pickMsg').innerHTML = `<span class="neg">Код ${E(v)} не найден</span>`; return; }
+  if (!it) { $('pickMsg').innerHTML = `<span class="neg">${E(pName(p.c))} нет в этой брони</span>`; return; }
+  pk[p.c] = (pk[p.c] || 0) + 1;
+  drawer();
+  const extra = pk[p.c] > it.q;
+  const done = o.items.filter(i => i.st === 'активна').every(i => (pk[i.c] || 0) >= i.q);
+  $('pickMsg').innerHTML = extra ? `<span class="neg">Лишний: ${E(pName(p.c))}</span>` : done ? '<span class="pos">Всё собрано</span>' : `<span class="pos">+1 ${E(pName(p.c))}</span>`;
+}
+
+/* ---------- Остатки ---------- */
+function viewStock() {
+  const P = S.products, sum = (f) => P.reduce((a, p) => a + f(p), 0);
+  $('main').innerHTML = `<div class="tiles">
+    <div class="tile"><div>Позиций в наличии</div><b>${fmt(P.filter(p => p.dom + p.off > 0).length)}</b></div>
+    <div class="tile"><div>Дом</div><b>${fmt(sum(p => p.dom))} шт</b><div>${rub(sum(p => p.dom * p.p))}</div></div>
+    <div class="tile"><div>Офис</div><b>${fmt(sum(p => p.off))} шт</b><div>${rub(sum(p => p.off * p.p))}</div></div>
+    <div class="tile"><div>В бронях</div><b>${fmt(sum(p => p.res))} шт</b><div>${rub(sum(p => p.res * p.p))}</div></div>
+    <div class="tile"><div>Без штрихкода</div><b>${fmt(P.filter(p => !p.b).length)}</b></div></div>
+    <div class="row"><input class="in" id="sq" type="search" placeholder="Поиск по названию, коду, штрихкоду" style="flex:1;min-width:220px">
+    <select class="in" id="sf"><option value="">Все</option><option value="in">Есть в наличии</option><option value="zero">Нет в наличии</option><option value="nob">Без штрихкода</option><option value="neg">Минусовые</option></select></div>
+    <div class="scroll" style="max-height:70vh"><table><thead><tr><th>Товар</th><th>Штрихкод</th><th class="n">Цена</th><th class="n">Дом</th><th class="n">Офис</th><th class="n">В брони</th><th class="n">Доступно</th><th class="n">Сумма</th></tr></thead><tbody id="sb"></tbody></table></div>`;
+  const draw = () => {
+    const q = $('sq').value.trim().toLowerCase(), f = $('sf').value;
+    const r = P.filter(p => (!q || (p.n + ' ' + p.c + ' ' + p.b).toLowerCase().includes(q)) &&
+      (!f || (f === 'in' && p.dom + p.off > 0) || (f === 'zero' && p.dom + p.off <= 0) || (f === 'nob' && !p.b) || (f === 'neg' && (p.dom < 0 || p.off < 0))));
+    const c = v => `<td class="n${v < 0 ? ' neg' : ''}">${v}</td>`;
+    $('sb').innerHTML = r.map(p => `<tr><td>${E(p.br)} ${E(p.t)} <span class="code">${E(p.w)} г · ${E(p.c)}</span></td><td class="code">${E(p.b) || '—'}</td><td class="n">${rub(p.p)}</td>
+      ${c(p.dom)}${c(p.off)}<td class="n">${p.res || ''}</td>${c(p.dom + p.off - p.res)}<td class="n">${rub((p.dom + p.off) * p.p)}</td></tr>`).join('') || '<tr><td colspan="8" class="note">Ничего не найдено</td></tr>';
+  };
+  $('sq').oninput = draw; $('sf').onchange = draw; draw();
+}
+
+/* ---------- Сканирование: инвентаризация, приход, перемещение ---------- */
+const MODES = {
+  inventory: { title: 'Инвентаризация', hint: 'Сканируй всё, что лежит на складе. Каждый скан = +1. Количество можно поправить руками.', btn: 'Применить инвентаризацию' },
+  receive: { title: 'Приход', hint: 'Сканируй поступивший товар. Каждый скан = +1.', btn: 'Оприходовать' },
+  move: { title: 'Перемещение', hint: 'Сканируй товар, который переносишь с одного склада на другой.', btn: 'Переместить' }
+};
+let D = null, mode = '';
+const dKey = m => 'kl-draft-' + m;
+function loadDraft(m) { try { D = JSON.parse(KLAPI.store(dKey(m)) || 'null'); } catch (e) { D = null; } if (!D) D = { wh: WH[0], to: WH[1], full: false, counts: {}, order: [], unknown: {} }; }
+const saveDraft = () => KLAPI.store(dKey(mode), JSON.stringify(D));
+function addCode(v, q) {
+  v = String(v).trim(); if (!v) return null; q = q == null ? 1 : q;
+  const p = idx[v];
+  if (!p) { D.unknown[v] = (D.unknown[v] || 0) + q; return null; }
+  if (!(p.c in D.counts)) D.order.unshift(p.c);
+  D.counts[p.c] = (D.counts[p.c] || 0) + q; return p;
+}
+function viewScan(m) {
+  mode = m; loadDraft(m); const M = MODES[m];
+  const whSel = (id, val) => `<select class="in" id="${id}">${WH.map(w => `<option${w === val ? ' selected' : ''}>${w}</option>`).join('')}</select>`;
+  $('main').innerHTML = `<div class="row"><h2 style="margin:0">${M.title}</h2>
+    ${m === 'move' ? `<span class="note">Откуда</span>${whSel('wh', D.wh)}<span class="note">Куда</span>${whSel('to', D.to)}` : `<span class="note">Склад</span>${whSel('wh', D.wh)}`}
+    ${m === 'inventory' ? `<label class="note"><input type="checkbox" id="full"${D.full ? ' checked' : ''}> Полная: всё, что не отсканировано, обнулить</label>` : ''}</div>
+    <div class="scan"><div><div class="scanbox"><label class="note" for="sc">${M.hint}</label>
+      <input class="big" id="sc" autocomplete="off" placeholder="Штрихкод или код товара" style="margin-top:8px"><div class="last" id="last"></div></div>
+      <div id="tbl"></div></div>
+    <div class="side"><h3 style="margin:0 0 8px">Вставить список</h3><p class="note">Каждый код с новой строки. Можно «код;количество» или «код количество».</p>
+      <textarea id="paste" placeholder="4600000000001&#10;4600000000002;3"></textarea><div class="row" style="margin:8px 0 0"><button class="btn" type="button" id="pasteGo">Добавить</button></div>
+      <div id="sum" style="margin-top:14px"></div>
+      <div class="row" style="margin-top:14px"><button class="btn pri" type="button" id="apply">${M.btn}</button><button class="btn ghost" type="button" id="clear">Очистить</button></div></div></div>`;
+  $('wh').onchange = e => { D.wh = e.target.value; saveDraft(); drawScan(); };
+  if ($('to')) $('to').onchange = e => { D.to = e.target.value; saveDraft(); };
+  if ($('full')) $('full').onchange = e => { D.full = e.target.checked; saveDraft(); drawScan(); };
+  $('sc').addEventListener('keydown', e => { if (e.key !== 'Enter') return; e.preventDefault(); const v = e.target.value; e.target.value = ''; const p = addCode(v);
+    $('last').innerHTML = p ? `<span class="pos">+1 ${E(p.br + ' ' + p.t)} → ${D.counts[p.c]}</span>` : v.trim() ? `<span class="neg">Код ${E(v)} не найден</span>` : ''; saveDraft(); drawScan(); });
+  $('pasteGo').onclick = () => { $('paste').value.split(/\r?\n/).forEach(l => { const [c, q] = l.trim().split(/[;\t ,]+/); if (c) addCode(c, q ? Math.max(0, parseInt(q, 10) || 0) : 1); }); $('paste').value = ''; saveDraft(); drawScan(); };
+  $('clear').onclick = () => ask('<h2>Очистить список?</h2><p>Отсканированное пропадёт.</p>', () => { KLAPI.store(dKey(m), null); viewScan(m); }, 'Очистить');
+  $('apply').onclick = applyScan;
+  drawScan(); $('sc').focus();
+}
+function drawScan() {
+  const k = D.wh === 'Дом' ? 'dom' : 'off', inv = mode === 'inventory';
+  const rows = D.order.map(c => idx[c]).filter(Boolean);
+  $('tbl').innerHTML = rows.length ? `<div class="scroll"><table><thead><tr><th>Товар</th>${inv ? '<th class="n">По учёту</th>' : ''}<th class="n">${inv ? 'Факт' : 'Кол-во'}</th>${inv ? '<th class="n">Разница</th>' : ''}<th></th></tr></thead><tbody>
+    ${rows.map(p => { const q = D.counts[p.c], d = q - p[k]; return `<tr><td>${E(p.br + ' ' + p.t)} <span class="code">${E(p.c)}</span></td>${inv ? `<td class="n">${p[k]}</td>` : ''}
+      <td class="n"><input class="qty" type="number" min="0" value="${q}" data-sq="${E(p.c)}" aria-label="Количество"></td>${inv ? `<td class="n ${d < 0 ? 'neg' : d > 0 ? 'pos' : ''}">${d > 0 ? '+' : ''}${d}</td>` : ''}
+      <td><button class="x" type="button" data-rm="${E(p.c)}" aria-label="Убрать">×</button></td></tr>`; }).join('')}</tbody></table></div>` : '<p class="note">Пока ничего не отсканировано.</p>';
+  const n = rows.reduce((a, p) => a + D.counts[p.c], 0), unk = Object.keys(D.unknown);
+  let extra = '';
+  if (inv) {
+    const plus = rows.reduce((a, p) => a + Math.max(0, D.counts[p.c] - p[k]), 0), minus = rows.reduce((a, p) => a + Math.max(0, p[k] - D.counts[p.c]), 0);
+    const zero = D.full ? S.products.filter(p => !(p.c in D.counts) && p[k] !== 0) : [];
+    extra = `<p>Излишки: <b class="pos">+${plus}</b> · недостача: <b class="neg">−${minus}</b></p>` +
+      (D.full ? `<p>Не отсканировано и будет обнулено: <b>${zero.length}</b> поз., ${zero.reduce((a, p) => a + p[k], 0)} шт на ${rub(zero.reduce((a, p) => a + p[k] * p.p, 0))}</p>` : '');
+  }
+  $('sum').innerHTML = `<p><b>${rows.length}</b> поз., <b>${n}</b> шт на ${rub(rows.reduce((a, p) => a + D.counts[p.c] * p.p, 0))}</p>${extra}` +
+    (unk.length ? `<p class="neg">Не найдены в базе (${unk.length}):</p><p class="code">${unk.map(E).join(', ')}</p><p class="note">Добавь их в лист «Товары» и отсканируй ещё раз.</p>` : '');
+}
+function applyScan() {
+  const codes = Object.keys(D.counts); if (!codes.length && !(mode === 'inventory' && D.full)) { toast('Список пуст'); return; }
+  const counts = {}; codes.forEach(c => counts[c] = D.counts[c]);
+  const txt = mode === 'inventory' ? `Остатки склада «${D.wh}» станут равны факту${D.full ? ', не отсканированное обнулится' : ''}.` : mode === 'receive' ? `Товар добавится на склад «${D.wh}».` : `Товар перейдёт со склада «${D.wh}» на «${D.to}».`;
+  ask(`<h2>${MODES[mode].btn}?</h2><p>${txt}</p>`, async () => {
+    const r = mode === 'move' ? await api('move', { from: D.wh, to: D.to, counts }) : await api(mode, { wh: D.wh, counts, full: D.full });
+    if (r.ok) { KLAPI.store(dKey(mode), null); await refresh(['stock']); toast('Готово, записано в журнал'); viewScan(mode); }
+  }, 'Применить');
+}
+
+/* ---------- Журнал ---------- */
+function viewJournal() {
+  const types = [...new Set(S.journal.map(j => j.t))];
+  $('main').innerHTML = `<div class="row"><h2 style="margin:0">Журнал</h2><select class="in" id="jt"><option value="">Все операции</option>${types.map(t => `<option>${E(t)}</option>`).join('')}</select><span class="note">Последние 500 записей</span></div>
+    <div class="scroll" style="max-height:72vh"><table><thead><tr><th>Дата</th><th>Операция</th><th>Товар</th><th>Склад</th><th class="n">Кол-во</th><th class="n">Сумма</th><th>Бронь</th><th>Комментарий</th></tr></thead><tbody id="jb"></tbody></table></div>`;
+  const draw = () => { const t = $('jt').value;
+    $('jb').innerHTML = S.journal.filter(j => !t || j.t === t).map(j => `<tr><td class="code">${E(j.d)}</td><td>${E(j.t)}</td><td>${E(pName(j.c))}</td><td>${E(j.wh)}</td>
+      <td class="n ${j.q < 0 ? 'neg' : 'pos'}">${j.q > 0 ? '+' : ''}${j.q}</td><td class="n">${rub(Math.abs(j.q) * (idx[j.c]?.p || 0))}</td><td>${j.id ? '№ ' + E(j.id) : ''}</td><td class="note">${E(j.cm)}</td></tr>`).join('') || '<tr><td colspan="8" class="note">Записей нет</td></tr>'; };
+  $('jt').onchange = draw; draw();
+}
+
+/* ---------- Навигация ---------- */
+async function route() {
+  const h = location.hash.slice(1) || 'orders';
+  document.querySelectorAll('nav a').forEach(a => a.setAttribute('aria-current', a.getAttribute('href') === '#' + h ? 'page' : 'false'));
+  if (h === 'orders') { await refresh(); viewOrders(); }
+  else if (h === 'stock') { await refresh(['stock']); viewStock(); }
+  else if (h === 'journal') { await refresh(['stock', 'journal']); viewJournal(); }
+  else if (MODES[h]) { await refresh(['stock']); viewScan(h); }
+  if (h !== 'orders') { open = null; $('drawer').classList.remove('on'); }
+}
+function login() {
+  $('main').innerHTML = `<form class="login" id="lf"><h2>Вход в админку</h2><input class="in" id="pw" type="password" placeholder="Пароль (ADMIN_KEY)" autocomplete="current-password"><button class="btn pri" type="submit">Войти</button></form>`;
+  $('lf').onsubmit = e => { e.preventDefault(); KLAPI.setKey($('pw').value); route(); };
+}
+
+document.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.o) { open = b.dataset.o; drawer(); }
+  else if (b.id === 'dClose') { open = null; $('drawer').classList.remove('on'); }
+  else if (b.dataset.to) setStatus(open, b.dataset.to, $('oWh')?.value);
+  else if (b.dataset.all) { showAll[b.dataset.all] = true; viewOrders(); }
+  else if (b.dataset.rm) { delete D.counts[b.dataset.rm]; D.order = D.order.filter(c => c !== b.dataset.rm); saveDraft(); drawScan(); }
+  else if (b.id === 'reset') ask('<h2>Сбросить демо?</h2><p>Вернутся исходные остатки и примеры броней.</p>', () => { KLAPI.resetDemo(); route(); }, 'Сбросить');
+  else if (b.id === 'logout') { KLAPI.setKey(''); login(); }
+});
+document.addEventListener('change', async e => {
+  const t = e.target;
+  if (t.dataset.q) { const r = await api('setQty', { id: open, c: t.dataset.q, q: +t.value }); await refresh(); viewOrders(); drawer(); if (r.ok) toast('Количество обновлено'); }
+  if (t.dataset.sq) { const q = Math.max(0, parseInt(t.value, 10) || 0); D.counts[t.dataset.sq] = q; saveDraft(); drawScan(); }
+});
+document.addEventListener('keydown', e => {
+  if (e.target.id === 'pick' && e.key === 'Enter') { e.preventDefault(); const v = e.target.value.trim(); e.target.value = ''; if (v) onPick(v); }
+  if (e.key === 'Escape') { $('modal').classList.remove('on'); open = null; $('drawer').classList.remove('on'); }
+});
+document.addEventListener('dragstart', e => { const c = e.target.closest?.('.oc'); if (c) e.dataTransfer.setData('text/plain', c.dataset.o); });
+document.addEventListener('dragover', e => { const col = e.target.closest?.('.col'); if (col) { e.preventDefault(); document.querySelectorAll('.col').forEach(x => x.classList.toggle('drop', x === col)); } });
+document.addEventListener('drop', e => { const col = e.target.closest?.('.col'); document.querySelectorAll('.col').forEach(x => x.classList.remove('drop')); if (!col) return; e.preventDefault();
+  const id = e.dataTransfer.getData('text/plain'), o = S.orders.find(x => String(x.id) === id); if (o && o.st !== col.dataset.st) { open = id; setStatus(id, col.dataset.st, o.wh || $('defWh').value); } });
+window.addEventListener('hashchange', route);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && (location.hash || '#orders') === '#orders' && !$('modal').classList.contains('on')) route(); });
+$('right').innerHTML = KLAPI.demo ? 'Демо-режим <button type="button" id="reset">Сбросить демо</button> <a href="index.html" style="color:#fff">Каталог</a>' : '<button type="button" id="logout">Выйти</button>';
+if (!KLAPI.demo && !KLAPI.hasKey()) login(); else route();
+}
+</script>
+</body>
+</html>

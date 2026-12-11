@@ -1,0 +1,190 @@
+// Крепкие лёгкие: общая логика учёта.
+// Этот файл без изменений работает и в браузере (демо-режим), и в Google Apps Script (Code.gs).
+var KL = (function () {
+  var WH = ['Дом', 'Офис'];
+  var WK = { 'Дом': 'dom', 'Офис': 'off' };
+  var STATUSES = ['Новая', 'Собрана', 'Передана', 'Отменена'];
+
+  function esc(s) { return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+
+  // «Кальянная смесь Chabacco Medium Apple Jack 50г (…)» → «Apple Jack»
+  function shortTitle(n, br, l) {
+    var t = String(n || '').replace(/^Кальянная смесь\s*/i, '').replace(/\([^)]*\)/g, ' ').replace(/\d+\s*г(?=[\s)]|$)/g, ' ');
+    if (br) t = t.replace(new RegExp('^\\s*' + esc(br) + '\\s*', 'i'), '');
+    if (l) String(l).split(/\s+/).forEach(function (w) { if (w) t = t.replace(new RegExp('(^|\\s)' + esc(w) + '(?=\\s|$)', 'i'), ' '); });
+    t = t.replace(/\s+/g, ' ').trim();
+    return t || String(n || '');
+  }
+
+  // Категории вкусов: если в таблице «Вкус-группа» пусто, определяются по названию и описанию.
+  var FLAV = [
+    ['Ягоды', /малин|клубни|земляни|черни|ежевик|смородин|клюкв|крыжов|вишн|бузин|облепих|барбарис|ягод|асаи|морс|berry|гренадин|grenadine/],
+    ['Фрукты', /ябл|груш|персик|айв|виноград|grape(?!fruit)|гранат|фейхоа|ревен|дын|арбуз|кактус|финик|фрукт/],
+    ['Цитрусы', /лимон|лайм|апельсин|грейпфрут|помело|мандарин|цитрус|каламанси|бергамот/],
+    ['Тропические', /манго|ананас|личи|гуав|маракуй|маракуя|киви|банан|кокос|питахай|джекфрут|папай|тропи|марула|тамаринд|склерокари|мангустин|сметанное яблоко|сакура/],
+    ['Десерты и сладости', /печен|пирог|торт|крем|брюле|шоколад|карамел|вафл|выпечк|булочк|маффин|суфле|нуга|брауни|ванил|морожен|панакот|безе|маршмел|кекс|шарлот|медовик|пряник|каша|попкорн|фисташ|орех|пекан|ром-баба|трюфел|конфет|леденц|леденец|жвачк|мармелад|джем|кукуруз|drops|candy/],
+    ['Напитки и коктейли', /(^|[^о])кола|лимонад|газиров|сидр|вин[оа]|виски|бурбон|коктейл|мохито|дайкири|маргарит|глинтвейн|шнапс|джин|пиво|шампан|апероль|палома|энергетик|рутбир|пеппер|дранк|байкал|фреш|слинг|милкшейк|лимончелло|punch|панч/],
+    ['Чай', /чай|улун|латте|каркаде|масала/],
+    ['Свежие и мятные', /мят|холод|ледян|эвкалипт|хвоя|пихт|и ель|огур|холлс|cane mint/],
+    ['Травы и пряности', /корица|корицей|специ|пряност|имбир|эстрагон|тархун|базилик|чабрец|лемонграсс|мелисс|жасмин|лаванд|сирен|цвет|ромашк|мед|мёд|кашмир|травян/],
+    ['Табачные', /табачн|сигар/]
+  ];
+  function flavorGroups(p) {
+    if (p.g) return String(p.g).split(/\s*[,;]\s*/).filter(Boolean);
+    var t = (String(p.n || '') + ' ' + String(p.f || '')).toLowerCase();
+    return FLAV.filter(function (x) { return x[1].test(t); }).map(function (x) { return x[0]; });
+  }
+
+  function int(v) { var n = Math.floor(Number(v)); return isFinite(n) ? n : 0; }
+  function err(m) { return { ok: false, error: m }; }
+  function index(s) { var m = {}; s.products.forEach(function (p) { m[p.c] = p; }); s.products.forEach(function (p) { if (p.b && !m[p.b]) m[p.b] = p; }); return m; }
+  function reserved(s) {
+    var r = {};
+    s.orders.forEach(function (o) { o.items.forEach(function (it) { if (it.st === 'активна') r[it.c] = (r[it.c] || 0) + it.q; }); });
+    return r;
+  }
+  function avail(p, r) { return p.dom + p.off - (r[p.c] || 0); }
+  function log(s, now, c, wh, t, q, id, cm) { s.journal.push({ d: now, c: c, wh: wh || '', t: t, q: q, id: id || '', cm: cm || '' }); }
+  function findOrder(s, id) { for (var i = 0; i < s.orders.length; i++) if (String(s.orders[i].id) === String(id)) return s.orders[i]; return null; }
+  function whKey(w) { if (!WK[w]) throw new Error('Неизвестный склад: ' + w); return WK[w]; }
+
+  // counts: {код или штрихкод: количество} → {код: количество} + нераспознанные
+  function resolve(s, counts) {
+    var m = index(s), out = {}, unknown = [];
+    Object.keys(counts || {}).forEach(function (k) {
+      var p = m[String(k).trim()], q = int(counts[k]);
+      if (!p) { unknown.push(k); return; }
+      out[p.c] = (out[p.c] || 0) + q;
+    });
+    return { map: out, unknown: unknown, idx: m };
+  }
+
+  var A = {
+    catalog: function (s) {
+      var r = reserved(s);
+      return { ok: true, products: s.products.filter(function (p) { return p.show !== false; }).map(function (p) {
+        return { c: p.c, br: p.br, l: p.l, w: p.w, t: shortTitle(p.n, p.br, p.l), f: p.f, p: p.p, s: p.s, g: flavorGroups(p), ph: p.ph, a: Math.max(0, avail(p, r)) };
+      }) };
+    },
+
+    reserve: function (s, a, now) {
+      var name = String(a.name || '').trim().slice(0, 60);
+      if (!name) return err('Укажи имя');
+      var want = {};
+      (a.items || []).forEach(function (it) { var q = int(it.q); if (q > 0) want[it.c] = (want[it.c] || 0) + q; });
+      var codes = Object.keys(want);
+      if (!codes.length) return err('Корзина пуста');
+      var m = index(s), r = reserved(s), short = [];
+      codes.forEach(function (c) {
+        var p = m[c];
+        var av = p && p.show !== false ? Math.max(0, avail(p, r)) : 0;
+        if (want[c] > av) short.push({ c: c, a: av });
+      });
+      if (short.length) return { ok: false, error: 'Часть товаров уже разобрали', short: short };
+      s.seq = (s.seq || 1000) + 1;
+      var o = { id: s.seq, d: now, name: name, st: 'Новая', wh: '', cm: String(a.cm || '').slice(0, 200), items: [] };
+      codes.forEach(function (c) { o.items.push({ c: c, q: want[c], iss: 0, st: 'активна' }); log(s, now, c, '', 'Бронь', want[c], o.id); });
+      s.orders.push(o);
+      return { ok: true, id: o.id };
+    },
+
+    orders: function (s) { return { ok: true, orders: s.orders.slice().reverse() }; },
+
+    stock: function (s) {
+      var r = reserved(s);
+      return { ok: true, products: s.products.map(function (p) {
+        var o = {}; for (var k in p) o[k] = p[k];
+        o.t = shortTitle(p.n, p.br, p.l); o.res = r[p.c] || 0; return o;
+      }) };
+    },
+
+    journal: function (s) { return { ok: true, journal: s.journal.slice(-500).reverse() }; },
+
+    setStatus: function (s, a, now) {
+      var o = findOrder(s, a.id);
+      if (!o) return err('Бронь не найдена');
+      var to = a.status;
+      if (STATUSES.indexOf(to) < 0) return err('Неизвестный статус');
+      if (o.st === 'Передана' || o.st === 'Отменена') return err('Бронь уже закрыта');
+      if (to === o.st) return { ok: true };
+      if (to === 'Собрана') { o.wh = a.wh || o.wh || WH[0]; whKey(o.wh); }
+      if (to === 'Передана') {
+        var w = a.wh || o.wh || WH[0], k = whKey(w), k2 = k === 'dom' ? 'off' : 'dom', m = index(s);
+        o.wh = w;
+        o.items.forEach(function (it) {
+          if (it.st !== 'активна') return;
+          var p = m[it.c];
+          if (p) {
+            var take = Math.min(Math.max(p[k], 0), it.q), rest = it.q - take;
+            p[k] -= take; if (take) log(s, now, it.c, w, 'Выдача', -take, o.id);
+            if (rest) {
+              var t2 = Math.min(Math.max(p[k2], 0), rest), w2 = k2 === 'dom' ? 'Дом' : 'Офис';
+              p[k2] -= t2; if (t2) log(s, now, it.c, w2, 'Выдача', -t2, o.id);
+              if (rest - t2) { p[k] -= rest - t2; log(s, now, it.c, w, 'Выдача', -(rest - t2), o.id, 'Не хватало на складах'); }
+            }
+          }
+          it.iss = it.q; it.st = 'выдана';
+        });
+      }
+      if (to === 'Отменена') o.items.forEach(function (it) { if (it.st === 'активна') { it.st = 'отменена'; log(s, now, it.c, '', 'Отмена брони', it.q, o.id); } });
+      if (a.cm != null) o.cm = String(a.cm).slice(0, 200);
+      o.st = to;
+      return { ok: true };
+    },
+
+    // Поправить количество в брони при сборке (0 = убрать позицию)
+    setQty: function (s, a, now) {
+      var o = findOrder(s, a.id);
+      if (!o || (o.st !== 'Новая' && o.st !== 'Собрана')) return err('Бронь нельзя изменить');
+      var it = null; o.items.forEach(function (x) { if (x.c === a.c && x.st === 'активна') it = x; });
+      if (!it) return err('Позиция не найдена');
+      var q = Math.max(0, int(a.q)), p = index(s)[a.c], r = reserved(s);
+      var max = p ? avail(p, r) + it.q : it.q;
+      if (q > max) return err('Доступно только ' + max);
+      log(s, now, a.c, '', 'Изменение брони', q - it.q, o.id);
+      it.q = q; if (!q) it.st = 'отменена';
+      return { ok: true };
+    },
+
+    // Инвентаризация склада. full=true: всё, что не отсканировали, обнуляется.
+    inventory: function (s, a, now) {
+      var k = whKey(a.wh), rs = resolve(s, a.counts), n = 0;
+      s.products.forEach(function (p) {
+        var has = Object.prototype.hasOwnProperty.call(rs.map, p.c);
+        if (!has && !a.full) return;
+        var fact = has ? rs.map[p.c] : 0, diff = fact - p[k];
+        if (diff) { log(s, now, p.c, a.wh, 'Инвентаризация', diff, '', 'было ' + p[k] + ', стало ' + fact); p[k] = fact; n++; }
+      });
+      return { ok: true, changed: n, unknown: rs.unknown };
+    },
+
+    receive: function (s, a, now) {
+      var k = whKey(a.wh), rs = resolve(s, a.counts);
+      Object.keys(rs.map).forEach(function (c) { var q = rs.map[c]; if (q) { rs.idx[c][k] += q; log(s, now, c, a.wh, 'Приход', q, '', a.cm); } });
+      return { ok: true, unknown: rs.unknown };
+    },
+
+    move: function (s, a, now) {
+      var kf = whKey(a.from), kt = whKey(a.to);
+      if (kf === kt) return err('Склады совпадают');
+      var rs = resolve(s, a.counts);
+      Object.keys(rs.map).forEach(function (c) {
+        var q = rs.map[c], p = rs.idx[c]; if (!q) return;
+        p[kf] -= q; p[kt] += q;
+        log(s, now, c, a.from, 'Перемещение', -q, '', '→ ' + a.to); log(s, now, c, a.to, 'Перемещение', q, '', '← ' + a.from);
+      });
+      return { ok: true, unknown: rs.unknown };
+    }
+  };
+
+  var ADMIN = ['orders', 'stock', 'journal', 'setStatus', 'setQty', 'inventory', 'receive', 'move'];
+  var WRITE = ['reserve', 'setStatus', 'setQty', 'inventory', 'receive', 'move'];
+
+  function run(s, a, now) {
+    var f = A[a && a.action];
+    if (!f) return err('Неизвестное действие');
+    try { return f(s, a, now); } catch (e) { return err(String(e && e.message || e)); }
+  }
+
+  return { run: run, shortTitle: shortTitle, flavorGroups: flavorGroups, FLAVORS: FLAV.map(function (x) { return x[0]; }), ADMIN: ADMIN, WRITE: WRITE, WH: WH, STATUSES: STATUSES };
+})();
