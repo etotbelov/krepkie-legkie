@@ -262,12 +262,17 @@ async function submit() {
   }
 }
 
-async function load() {
-  const r = await KLAPI.call('catalog');
-  if (!r.ok) { $('count').textContent = r.error || 'Каталог недоступен'; return; }
+function apply(r) {
   P = r.products.map(p => Object.assign(p, { g: Array.isArray(p.g) ? p.g : String(p.g || '').split(/\s*,\s*/).filter(Boolean) }));
   byC = {}; P.forEach(p => byC[p.c] = p);
   act(); if (sheetMode !== 'd') render(); bar();
+}
+async function load() {
+  if (!P.length) { try { const c = JSON.parse(KLAPI.store('kl-cat') || 'null'); if (c?.products) { apply(c); $('count').textContent += ' · обновляю…'; } } catch (e) {} }
+  const r = await KLAPI.call('catalog');
+  if (!r.ok) { $('count').textContent = r.error || 'Каталог недоступен'; return; }
+  if (!KLAPI.demo) KLAPI.store('kl-cat', JSON.stringify(r));
+  apply(r);
 }
 
 document.addEventListener('click', e => {
