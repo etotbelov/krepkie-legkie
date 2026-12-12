@@ -64,6 +64,21 @@ var KL = (function () {
     if (/^\d{8,14}$/.test(v)) return v.replace(/^0(?=\d{13}$)/, '');
     return '';
   }
+  // Длинный код = конкретная пачка (DataMatrix «Честного знака»): в нём GTIN товара + серийный номер.
+  // Короткий код = тип товара: EAN, код товара, внешний код МоегоСклада. Старые пачки бывают только с EAN.
+  function unitOf(v) {
+    v = String(v || '').replace(/[\u001d]/g, '').trim();
+    return /^01\d{14}21/.test(v) || (v.length >= 25 && /^\d{14}/.test(v)) ? v : '';
+  }
+  // Учёт экземпляров: s.units[код пачки] = {c, t, id, d, wh} — пачка ушла со склада (выдана или списана).
+  function unitsGone(s, list) { var u = s.units || {}; return (list || []).filter(function (v) { return u[unitOf(v)]; }); }
+  function unitsMark(s, list, c2, t, id, wh, now) {
+    s.units = s.units || {}; s._uDirty = true;
+    (list || []).forEach(function (v) { v = unitOf(v); if (!v) return; var p = c2(v); s.units[v] = { c: p ? p.c : '', t: t, id: id || '', d: now, wh: wh || '' }; });
+  }
+  function unitsBack(s, list) { (list || []).forEach(function (v) { v = unitOf(v); if (v && s.units && s.units[v]) { delete s.units[v]; s._uDirty = true; } }); }
+  function goneMsg(s, list) { return 'Эти пачки уже ушли со склада: ' + list.map(function (v) { var x = s.units[unitOf(v)]; return v + ' (' + x.t + (x.id ? ' №' + x.id : '') + ', ' + x.d + ')'; }).join('; '); }
+
   function eans(p) { return String(p.e || '').split(/[\s,;]+/).filter(Boolean); }
   function findByScan(products, m, v) {
     v = String(v || '').trim(); if (!v) return null;
@@ -147,6 +162,7 @@ var KL = (function () {
       if (to === 'Передана') {
         var w = a.wh || o.wh || WH[0], k = whKey(w), k2 = k === 'dom' ? 'off' : 'dom', m = index(s);
         o.wh = w;
+        var gone = unitsGone(s, a.units); if (gone.length) return err(goneMsg(s, gone));
         var units = {};
         (a.units || []).forEach(function (u) { var p = findByScan(s.products, m, u); if (p) (units[p.c] = units[p.c] || []).push(String(u).trim()); });
         o.items.forEach(function (it) {
@@ -164,6 +180,7 @@ var KL = (function () {
           }
           it.iss = it.q; it.st = 'выдана';
         });
+        unitsMark(s, a.units, function (v) { return findByScan(s.products, m, v); }, 'Выдача', o.id, w, now);
       }
       if (to === 'Отменена') o.items.forEach(function (it) { if (it.st === 'активна') { it.st = 'отменена'; log(s, now, it.c, '', 'Отмена брони', it.q, o.id); } });
       if (a.cm != null) o.cm = String(a.cm).slice(0, 200);
@@ -199,14 +216,19 @@ var KL = (function () {
 
     receive: function (s, a, now) {
       var k = whKey(a.wh), rs = resolve(s, a.counts);
+      unitsBack(s, a.units);
       Object.keys(rs.map).forEach(function (c) { var q = rs.map[c]; if (q) { rs.idx[c][k] += q; log(s, now, c, a.wh, 'Приход', q, '', a.cm); } });
       return { ok: true, unknown: rs.unknown };
     },
 
     // Списание со склада (брак, подарок без брони, пропажа)
     writeoff: function (s, a, now) {
-      var k = whKey(a.wh), rs = resolve(s, a.counts);
-      Object.keys(rs.map).forEach(function (c) { var q = rs.map[c]; if (q) { rs.idx[c][k] -= q; log(s, now, c, a.wh, 'Списание', -q, '', a.cm); } });
+      var k = whKey(a.wh), gone = unitsGone(s, a.units);
+      if (gone.length) return err(goneMsg(s, gone));
+      var rs = resolve(s, a.counts), byC = {};
+      (a.units || []).forEach(function (v) { var p = findByScan(s.products, rs.idx, v); if (p) (byC[p.c] = byC[p.c] || []).push(v); });
+      Object.keys(rs.map).forEach(function (c) { var q = rs.map[c]; if (q) { rs.idx[c][k] -= q; log(s, now, c, a.wh, 'Списание', -q, '', [a.cm, byC[c] ? 'пачки: ' + byC[c].join(' ') : ''].filter(Boolean).join('; ')); } });
+      unitsMark(s, a.units, function (v) { return findByScan(s.products, rs.idx, v); }, 'Списание', '', a.wh, now);
       return { ok: true, unknown: rs.unknown };
     },
 
@@ -243,7 +265,7 @@ var KL = (function () {
     try { return f(s, a, now); } catch (e) { return err(String(e && e.message || e)); }
   }
 
-  return { run: run, shortTitle: shortTitle, fullName: fullName, strengthOf: strengthOf, findByScan: findByScan, gtinOf: gtinOf, index: index, STRENGTHS: STRENGTHS, flavorGroups: flavorGroups, FLAVORS: FLAV.map(function (x) { return x[0]; }), ADMIN: ADMIN, WRITE: WRITE, WH: WH, STATUSES: STATUSES };
+  return { run: run, shortTitle: shortTitle, fullName: fullName, strengthOf: strengthOf, findByScan: findByScan, gtinOf: gtinOf, unitOf: unitOf, index: index, STRENGTHS: STRENGTHS, flavorGroups: flavorGroups, FLAVORS: FLAV.map(function (x) { return x[0]; }), ADMIN: ADMIN, WRITE: WRITE, WH: WH, STATUSES: STATUSES };
 })();
 // ===== Google Apps Script: веб-API над таблицей =====
 // Установка: Расширения → Apps Script, вставить этот файл целиком в Code.gs,
@@ -251,7 +273,9 @@ var KL = (function () {
 // Необязательно: BOT_TOKEN и OWNER_CHAT_ID, чтобы получать брони в Telegram.
 // Развернуть → Новое развертывание → Веб-приложение, «Выполнять как: я», «Доступ: все».
 
-var SH = { products: 'Товары', stock: 'Остатки', orders: 'Брони', items: 'Позиции', journal: 'Журнал', mixes: 'Миксы' };
+var SH = { products: 'Товары', stock: 'Остатки', orders: 'Брони', items: 'Позиции', journal: 'Журнал', mixes: 'Миксы', units: 'Экземпляры' };
+// Лист «Экземпляры»: длинные коды пачек (DataMatrix), которые ушли со склада. Защищает от двойного списания одной пачки.
+var UNIT_HEAD = ['Код пачки (DataMatrix)', 'Код товара', 'EAN', 'Операция', '№ брони', 'Дата', 'Склад'];
 
 function num_(v) { var n = parseFloat(String(v).replace(/\s/g, '').replace(',', '.')); return isFinite(n) ? n : 0; }
 function sheet_(name) { var s = SpreadsheetApp.getActive().getSheetByName(name); if (!s) throw new Error('Нет листа ' + name); return s; }
@@ -276,7 +300,9 @@ function load_(withJournal) {
     o.items.push({ c: String(r[1]).trim(), q: num_(r[2]), iss: num_(r[3]), st: r[4], u: String(r[5] || '') });
   });
   var journal = withJournal ? rows_(SH.journal).map(function (r) { return { d: r[0], c: r[1], wh: r[2], t: r[3], q: num_(r[4]), id: r[5], cm: r[6] }; }) : [];
-  return { products: products, orders: orders, seq: seq, journal: journal, _j0: journal.length, mixes: mixes_() };
+  var units = {}, us = SpreadsheetApp.getActive().getSheetByName(SH.units);
+  if (us) rows_(SH.units).forEach(function (r) { var v = String(r[0]).trim(); if (v) units[v] = { c: String(r[1]).trim(), t: r[3], id: r[4], d: r[5], wh: r[6] }; });
+  return { products: products, orders: orders, seq: seq, journal: journal, _j0: journal.length, mixes: mixes_(), units: units };
 }
 
 // Лист «Миксы»: строка с названием начинает микс, следующие строки без названия добавляют к нему вкусы.
@@ -323,6 +349,11 @@ function save_(s) {
   var items = [];
   s.orders.forEach(function (o) { o.items.forEach(function (it) { items.push([o.id, it.c, it.q, it.iss, it.st, it.u || '', KL.fullName(px[it.c] || { n: it.c })]); }); });
   write_(SH.items, items, 7, [2, 6]);
+  if (s._uDirty) {
+    var ss = SpreadsheetApp.getActive(), sh = ss.getSheetByName(SH.units);
+    if (!sh) { sh = ss.insertSheet(SH.units); sh.getRange(1, 1, 1, UNIT_HEAD.length).setValues([UNIT_HEAD]).setFontWeight('bold'); sh.setFrozenRows(1); }
+    write_(SH.units, Object.keys(s.units).map(function (v) { var u = s.units[v]; return [v, u.c, KL.gtinOf(v), u.t, u.id, u.d, u.wh]; }), 7, [1, 2, 3, 6]);
+  }
   var add = s.journal.slice(s._j0).map(function (j) { return [j.d, j.c, j.wh, j.t, j.q, j.id, j.cm]; });
   if (add.length) {
     var js = sheet_(SH.journal), from = js.getLastRow() + 1;
