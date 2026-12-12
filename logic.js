@@ -64,6 +64,21 @@ var KL = (function () {
     if (/^\d{8,14}$/.test(v)) return v.replace(/^0(?=\d{13}$)/, '');
     return '';
   }
+  // Длинный код = конкретная пачка (DataMatrix «Честного знака»): в нём GTIN товара + серийный номер.
+  // Короткий код = тип товара: EAN, код товара, внешний код МоегоСклада. Старые пачки бывают только с EAN.
+  function unitOf(v) {
+    v = String(v || '').replace(/[\u001d]/g, '').trim();
+    return /^01\d{14}21/.test(v) || (v.length >= 25 && /^\d{14}/.test(v)) ? v : '';
+  }
+  // Учёт экземпляров: s.units[код пачки] = {c, t, id, d, wh} — пачка ушла со склада (выдана или списана).
+  function unitsGone(s, list) { var u = s.units || {}; return (list || []).filter(function (v) { return u[unitOf(v)]; }); }
+  function unitsMark(s, list, c2, t, id, wh, now) {
+    s.units = s.units || {}; s._uDirty = true;
+    (list || []).forEach(function (v) { v = unitOf(v); if (!v) return; var p = c2(v); s.units[v] = { c: p ? p.c : '', t: t, id: id || '', d: now, wh: wh || '' }; });
+  }
+  function unitsBack(s, list) { (list || []).forEach(function (v) { v = unitOf(v); if (v && s.units && s.units[v]) { delete s.units[v]; s._uDirty = true; } }); }
+  function goneMsg(s, list) { return 'Эти пачки уже ушли со склада: ' + list.map(function (v) { var x = s.units[unitOf(v)]; return v + ' (' + x.t + (x.id ? ' №' + x.id : '') + ', ' + x.d + ')'; }).join('; '); }
+
   function eans(p) { return String(p.e || '').split(/[\s,;]+/).filter(Boolean); }
   function findByScan(products, m, v) {
     v = String(v || '').trim(); if (!v) return null;
@@ -147,6 +162,7 @@ var KL = (function () {
       if (to === 'Передана') {
         var w = a.wh || o.wh || WH[0], k = whKey(w), k2 = k === 'dom' ? 'off' : 'dom', m = index(s);
         o.wh = w;
+        var gone = unitsGone(s, a.units); if (gone.length) return err(goneMsg(s, gone));
         var units = {};
         (a.units || []).forEach(function (u) { var p = findByScan(s.products, m, u); if (p) (units[p.c] = units[p.c] || []).push(String(u).trim()); });
         o.items.forEach(function (it) {
@@ -164,6 +180,7 @@ var KL = (function () {
           }
           it.iss = it.q; it.st = 'выдана';
         });
+        unitsMark(s, a.units, function (v) { return findByScan(s.products, m, v); }, 'Выдача', o.id, w, now);
       }
       if (to === 'Отменена') o.items.forEach(function (it) { if (it.st === 'активна') { it.st = 'отменена'; log(s, now, it.c, '', 'Отмена брони', it.q, o.id); } });
       if (a.cm != null) o.cm = String(a.cm).slice(0, 200);
@@ -199,14 +216,19 @@ var KL = (function () {
 
     receive: function (s, a, now) {
       var k = whKey(a.wh), rs = resolve(s, a.counts);
+      unitsBack(s, a.units);
       Object.keys(rs.map).forEach(function (c) { var q = rs.map[c]; if (q) { rs.idx[c][k] += q; log(s, now, c, a.wh, 'Приход', q, '', a.cm); } });
       return { ok: true, unknown: rs.unknown };
     },
 
     // Списание со склада (брак, подарок без брони, пропажа)
     writeoff: function (s, a, now) {
-      var k = whKey(a.wh), rs = resolve(s, a.counts);
-      Object.keys(rs.map).forEach(function (c) { var q = rs.map[c]; if (q) { rs.idx[c][k] -= q; log(s, now, c, a.wh, 'Списание', -q, '', a.cm); } });
+      var k = whKey(a.wh), gone = unitsGone(s, a.units);
+      if (gone.length) return err(goneMsg(s, gone));
+      var rs = resolve(s, a.counts), byC = {};
+      (a.units || []).forEach(function (v) { var p = findByScan(s.products, rs.idx, v); if (p) (byC[p.c] = byC[p.c] || []).push(v); });
+      Object.keys(rs.map).forEach(function (c) { var q = rs.map[c]; if (q) { rs.idx[c][k] -= q; log(s, now, c, a.wh, 'Списание', -q, '', [a.cm, byC[c] ? 'пачки: ' + byC[c].join(' ') : ''].filter(Boolean).join('; ')); } });
+      unitsMark(s, a.units, function (v) { return findByScan(s.products, rs.idx, v); }, 'Списание', '', a.wh, now);
       return { ok: true, unknown: rs.unknown };
     },
 
@@ -243,5 +265,5 @@ var KL = (function () {
     try { return f(s, a, now); } catch (e) { return err(String(e && e.message || e)); }
   }
 
-  return { run: run, shortTitle: shortTitle, fullName: fullName, strengthOf: strengthOf, findByScan: findByScan, gtinOf: gtinOf, index: index, STRENGTHS: STRENGTHS, flavorGroups: flavorGroups, FLAVORS: FLAV.map(function (x) { return x[0]; }), ADMIN: ADMIN, WRITE: WRITE, WH: WH, STATUSES: STATUSES };
+  return { run: run, shortTitle: shortTitle, fullName: fullName, strengthOf: strengthOf, findByScan: findByScan, gtinOf: gtinOf, unitOf: unitOf, index: index, STRENGTHS: STRENGTHS, flavorGroups: flavorGroups, FLAVORS: FLAV.map(function (x) { return x[0]; }), ADMIN: ADMIN, WRITE: WRITE, WH: WH, STATUSES: STATUSES };
 })();

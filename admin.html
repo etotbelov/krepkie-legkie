@@ -118,7 +118,8 @@ let S = { products: [], orders: [], journal: [] }, idx = {}, open = null, picked
 try { ({ picked = {}, pickedU = {} } = JSON.parse(KLAPI.store('kl-picked') || '{}')); } catch (e) {}
 const savePicked = () => KLAPI.store('kl-picked', JSON.stringify({ picked, pickedU }));
 const find = v => KL.findByScan(S.products, idx, v);
-const isUnit = (v, p) => v !== p.c && v !== p.b && String(v).length >= 20;
+// Длинный код (DataMatrix) = конкретная пачка, короткий (EAN, код товара, внешний код МС) = тип товара
+const isUnit = (v, p) => !!KL.unitOf(v) && v !== p.c && v !== p.b;
 
 function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 2600); }
 function ask(html, onOk, okText) {
@@ -309,7 +310,7 @@ function applyScan() {
   const counts = {}; codes.forEach(c => counts[c] = D.counts[c]);
   const txt = mode === 'inventory' ? `Остатки склада «${D.wh}» станут равны факту${D.full ? ', не отсканированное обнулится' : ''}.` : mode === 'receive' ? `Товар добавится на склад «${D.wh}».` : mode === 'writeoff' ? `Товар спишется со склада «${D.wh}».` : `Товар перейдёт со склада «${D.wh}» на «${D.to}».`;
   ask(`<h2>${MODES[mode].btn}?</h2><p>${txt}</p>`, async () => {
-    const r = mode === 'move' ? await api('move', { from: D.wh, to: D.to, counts }) : await api(mode, { wh: D.wh, counts, full: D.full });
+    const r = mode === 'move' ? await api('move', { from: D.wh, to: D.to, counts }) : await api(mode, { wh: D.wh, counts, full: D.full, units: mode === 'inventory' ? undefined : (D.units || []) });
     if (r.ok) { KLAPI.store(dKey(mode), null); await refresh(['stock']); toast('Готово, записано в журнал'); viewScan(mode); }
   }, 'Применить');
 }
