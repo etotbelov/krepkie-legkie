@@ -265,7 +265,7 @@ const mixS = o => o.m.s ? [o.m.s] : [...new Set(o.parts.map(p => p.g?.s).filter(
 // Фильтры шапки для миксов: крепость микса, хотя бы один вкус выбранного бренда и выбранной группы вкусов
 const mixOk = o => (!f.s.length || mixS(o).some(x => f.s.includes(x))) && (!f.br.length || o.parts.some(p => f.br.includes(p.x.br)))
   && (!f.g.length || o.parts.some(p => p.g && p.g.g.some(x => f.g.includes(x))));
-const mixAll = () => MIXES.map((m, i) => ({ m, i, parts: mixParts(m) })).filter(o => o.parts.filter(p => hasStock(p.g)).length >= 2);
+const mixAll = () => MIXES.map((m, i) => ({ m, i, parts: mixParts(m) })).filter(o => o.parts.every(p => hasStock(p.g)));
 const hasStock = g => g && g.vs.some(v => v.a > 0);
 function renderMixes() {
   if (!G.length) return;
