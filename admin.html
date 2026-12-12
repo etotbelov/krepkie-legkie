@@ -93,7 +93,7 @@ tr:last-child td{border-bottom:0}
 <header class="top">
   <h1>Крепкие лёгкие</h1>
   <nav id="nav">
-    <a href="#orders">Брони</a><a href="#stock">Остатки</a><a href="#inventory">Инвентаризация</a><a href="#receive">Приход</a><a href="#move">Перемещение</a><a href="#journal">Журнал</a>
+    <a href="#orders">Брони</a><a href="#stock">Остатки</a><a href="#inventory">Инвентаризация</a><a href="#receive">Приход</a><a href="#move">Перемещение</a><a href="#writeoff">Списание</a><a href="#journal">Журнал</a>
   </nav>
   <div class="right" id="right"></div>
 </header>
@@ -118,7 +118,7 @@ let S = { products: [], orders: [], journal: [] }, idx = {}, open = null, picked
 try { ({ picked = {}, pickedU = {} } = JSON.parse(KLAPI.store('kl-picked') || '{}')); } catch (e) {}
 const savePicked = () => KLAPI.store('kl-picked', JSON.stringify({ picked, pickedU }));
 const find = v => KL.findByScan(S.products, idx, v);
-const isUnit = (v, p) => v !== p.c && v !== p.b;
+const isUnit = (v, p) => v !== p.c && v !== p.b && String(v).length >= 20;
 
 function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 2600); }
 function ask(html, onOk, okText) {
@@ -195,7 +195,7 @@ function onPick(v) {
   const o = S.orders.find(x => String(x.id) === String(open)), p = find(v);
   const it = p && o.items.find(i => i.c === p.c && i.st === 'активна');
   const pk = picked[o.id] = picked[o.id] || {}, pu = pickedU[o.id] = pickedU[o.id] || [];
-  if (!p) { $('pickMsg').innerHTML = `<span class="neg">Код ${E(v)} не найден</span>`; return; }
+  if (!p) { $('pickMsg').innerHTML = `<span class="neg">Код ${E(v)} не найден</span>` + (KL.gtinOf(v) ? ` <button class="btn" type="button" data-plink="${E(v)}">Привязать</button>` : ''); return; }
   if (!it) { $('pickMsg').innerHTML = `<span class="neg">${E(pName(p.c))} нет в этой брони</span>`; return; }
   if (isUnit(v, p)) { if (pu.includes(v)) { $('pickMsg').innerHTML = `<span class="neg">Этот экземпляр уже отсканирован</span>`; return; } pu.push(v); }
   pk[p.c] = (pk[p.c] || 0) + 1;
@@ -233,7 +233,8 @@ function viewStock() {
 const MODES = {
   inventory: { title: 'Инвентаризация', hint: 'Сканируй всё, что лежит на складе. Каждый скан = +1. Количество можно поправить руками.', btn: 'Применить инвентаризацию' },
   receive: { title: 'Приход', hint: 'Сканируй поступивший товар. Каждый скан = +1.', btn: 'Оприходовать' },
-  move: { title: 'Перемещение', hint: 'Сканируй товар, который переносишь с одного склада на другой.', btn: 'Переместить' }
+  move: { title: 'Перемещение', hint: 'Сканируй товар, который переносишь с одного склада на другой.', btn: 'Переместить' },
+  writeoff: { title: 'Списание', hint: 'Сканируй то, что списываешь. Каждый скан = 1. Подходит и код маркировки (квадратный) после привязки.', btn: 'Списать' }
 };
 let D = null, mode = '';
 const dKey = m => 'kl-draft-' + m;
@@ -286,12 +287,27 @@ function drawScan() {
       (D.full ? `<p>Не отсканировано и будет обнулено: <b>${zero.length}</b> поз., ${zero.reduce((a, p) => a + p[k], 0)} шт на ${rub(zero.reduce((a, p) => a + p[k] * p.p, 0))}</p>` : '');
   }
   $('sum').innerHTML = `<p><b>${rows.length}</b> поз., <b>${n}</b> шт на ${rub(rows.reduce((a, p) => a + D.counts[p.c] * p.p, 0))}</p>${extra}` +
-    (unk.length ? `<p class="neg">Не найдены в базе (${unk.length}):</p><p class="code">${unk.map(E).join(', ')}</p><p class="note">Добавь их в лист «Товары» и отсканируй ещё раз.</p>` : '');
+    (unk.length ? `<p class="neg">Не найдены в базе (${unk.length}):</p>${unk.map(v => `<div class="row" style="margin:4px 0"><span class="code" style="flex:1;word-break:break-all">${E(v)} × ${D.unknown[v]}</span>${KL.gtinOf(v) ? `<button class="btn" type="button" data-link="${E(v)}">Привязать</button>` : ''}<button class="x" type="button" data-unk="${E(v)}" aria-label="Убрать">×</button></div>`).join('')}<p class="note">Код маркировки можно привязать к товару один раз, дальше сканер узнаёт его сам.</p>` : '');
+}
+// Привязка кода маркировки (EAN внутри) к товару
+function linkDialog(v, done) {
+  const g = KL.gtinOf(v);
+  $('modalBody').innerHTML = `<h2>Привязать код</h2><p class="note">EAN <b class="code">${E(g)}</b>. Выбери товар:</p>
+    <input class="in" id="lq" type="search" placeholder="Название или код" style="width:100%"><div id="lr" class="scroll" style="max-height:50vh;margin-top:8px"></div>
+    <div class="row" style="margin:12px 0 0;justify-content:flex-end"><button class="btn ghost" type="button" id="mNo">Отмена</button></div>`;
+  $('modal').classList.add('on'); $('mNo').onclick = () => $('modal').classList.remove('on');
+  const draw = () => { const q = $('lq').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const r = S.products.filter(p => { const t = (KL.fullName(p) + ' ' + p.c).toLowerCase(); return q.every(w => t.includes(w)); }).slice(0, 40);
+    $('lr').innerHTML = r.map(p => `<button class="btn ghost" type="button" data-pick="${E(p.c)}" style="display:block;width:100%;text-align:left;margin:2px 0">${E(KL.fullName(p))} <span class="code">${E(p.c)}</span> · ${p.dom + p.off} шт</button>`).join('') || '<p class="note">Ничего не найдено</p>'; };
+  $('lq').oninput = draw; draw(); $('lq').focus();
+  $('lr').onclick = async e => { const b = e.target.closest('[data-pick]'); if (!b) return;
+    const r = await api('linkCode', { c: b.dataset.pick, code: v });
+    if (r.ok) { $('modal').classList.remove('on'); await refresh(['stock']); toast('Привязано: ' + pName(b.dataset.pick)); done(); } };
 }
 function applyScan() {
   const codes = Object.keys(D.counts); if (!codes.length && !(mode === 'inventory' && D.full)) { toast('Список пуст'); return; }
   const counts = {}; codes.forEach(c => counts[c] = D.counts[c]);
-  const txt = mode === 'inventory' ? `Остатки склада «${D.wh}» станут равны факту${D.full ? ', не отсканированное обнулится' : ''}.` : mode === 'receive' ? `Товар добавится на склад «${D.wh}».` : `Товар перейдёт со склада «${D.wh}» на «${D.to}».`;
+  const txt = mode === 'inventory' ? `Остатки склада «${D.wh}» станут равны факту${D.full ? ', не отсканированное обнулится' : ''}.` : mode === 'receive' ? `Товар добавится на склад «${D.wh}».` : mode === 'writeoff' ? `Товар спишется со склада «${D.wh}».` : `Товар перейдёт со склада «${D.wh}» на «${D.to}».`;
   ask(`<h2>${MODES[mode].btn}?</h2><p>${txt}</p>`, async () => {
     const r = mode === 'move' ? await api('move', { from: D.wh, to: D.to, counts }) : await api(mode, { wh: D.wh, counts, full: D.full });
     if (r.ok) { KLAPI.store(dKey(mode), null); await refresh(['stock']); toast('Готово, записано в журнал'); viewScan(mode); }
@@ -331,6 +347,9 @@ document.addEventListener('click', e => {
   else if (b.dataset.to) setStatus(open, b.dataset.to, $('oWh')?.value);
   else if (b.dataset.del) { const c = b.dataset.del; ask(`<h2>Убрать позицию?</h2><p>${E(pName(c))} уберётся из брони № ${E(open)} и вернётся в доступные.</p>`, async () => { const r = await api('setQty', { id: open, c, q: 0 }); await refresh(); viewOrders(); drawer(); if (r.ok) toast('Позиция убрана'); }, 'Убрать'); }
   else if (b.dataset.all) { showAll[b.dataset.all] = true; viewOrders(); }
+  else if (b.dataset.link) linkDialog(b.dataset.link, () => { const u = D.unknown; D.unknown = {}; Object.keys(u).forEach(v => addCode(v, u[v])); saveDraft(); drawScan(); });
+  else if (b.dataset.unk) { delete D.unknown[b.dataset.unk]; saveDraft(); drawScan(); }
+  else if (b.dataset.plink) { const v = b.dataset.plink; linkDialog(v, () => { drawer(); onPick(v); }); }
   else if (b.dataset.rm) { delete D.counts[b.dataset.rm]; D.order = D.order.filter(c => c !== b.dataset.rm); saveDraft(); drawScan(); }
   else if (b.id === 'reset') ask('<h2>Сбросить демо?</h2><p>Вернутся исходные остатки и примеры броней.</p>', () => { KLAPI.resetDemo(); route(); }, 'Сбросить');
   else if (b.id === 'logout') { KLAPI.setKey(''); login(); }

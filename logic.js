@@ -56,9 +56,20 @@ var KL = (function () {
   function err(m) { return { ok: false, error: m }; }
   function index(s) { var m = {}; s.products.forEach(function (p) { m[p.c] = p; }); s.products.forEach(function (p) { if (p.b && !m[p.b]) m[p.b] = p; }); return m; }
   // Код со сканера: точный код/штрихкод или длинный код экземпляра, внутри которого есть штрихкод товара.
+  // Код маркировки «Честный знак»: 01+GTIN14+21+серия, или короткий табачный: GTIN14 в начале. Возвращает EAN-13.
+  function gtinOf(v) {
+    v = String(v || '').replace(/[\u001d\s]/g, '');
+    var mm = v.match(/^01(\d{14})21/) || (v.length >= 25 && v.match(/^(\d{14})/));
+    if (mm) return mm[1].replace(/^0/, '');
+    if (/^\d{8,14}$/.test(v)) return v.replace(/^0(?=\d{13}$)/, '');
+    return '';
+  }
+  function eans(p) { return String(p.e || '').split(/[\s,;]+/).filter(Boolean); }
   function findByScan(products, m, v) {
     v = String(v || '').trim(); if (!v) return null;
     if (m[v]) return m[v];
+    var g = gtinOf(v);
+    if (g) for (var i = 0; i < products.length; i++) if (eans(products[i]).indexOf(g) >= 0) return products[i];
     var best = null;
     products.forEach(function (p) { var b = String(p.b || ''); if (b.length >= 8 && v.indexOf(b) >= 0 && (!best || b.length > best.b.length)) best = p; });
     return best;
@@ -192,6 +203,24 @@ var KL = (function () {
       return { ok: true, unknown: rs.unknown };
     },
 
+    // Списание со склада (брак, подарок без брони, пропажа)
+    writeoff: function (s, a, now) {
+      var k = whKey(a.wh), rs = resolve(s, a.counts);
+      Object.keys(rs.map).forEach(function (c) { var q = rs.map[c]; if (q) { rs.idx[c][k] -= q; log(s, now, c, a.wh, 'Списание', -q, '', a.cm); } });
+      return { ok: true, unknown: rs.unknown };
+    },
+
+    // Привязать код маркировки или EAN к товару: дальше сканер узнаёт его сам
+    linkCode: function (s, a) {
+      var p = index(s)[a.c]; if (!p) return err('Товар не найден');
+      var g = gtinOf(a.code); if (!g) return err('Не удалось выделить EAN из кода');
+      var other = findByScan(s.products, {}, g);
+      if (other && other !== p) return err('Этот EAN уже привязан к ' + fullName(other));
+      var list = eans(p); if (list.indexOf(g) < 0) list.push(g);
+      p.e = list.join(', '); s._eDirty = true;
+      return { ok: true, ean: g };
+    },
+
     move: function (s, a, now) {
       var kf = whKey(a.from), kt = whKey(a.to);
       if (kf === kt) return err('Склады совпадают');
@@ -205,8 +234,8 @@ var KL = (function () {
     }
   };
 
-  var ADMIN = ['orders', 'stock', 'journal', 'setStatus', 'setQty', 'inventory', 'receive', 'move'];
-  var WRITE = ['reserve', 'setStatus', 'setQty', 'inventory', 'receive', 'move'];
+  var ADMIN = ['orders', 'stock', 'journal', 'setStatus', 'setQty', 'inventory', 'receive', 'move', 'writeoff', 'linkCode'];
+  var WRITE = ['reserve', 'setStatus', 'setQty', 'inventory', 'receive', 'move', 'writeoff', 'linkCode'];
 
   function run(s, a, now) {
     var f = A[a && a.action];
@@ -214,5 +243,5 @@ var KL = (function () {
     try { return f(s, a, now); } catch (e) { return err(String(e && e.message || e)); }
   }
 
-  return { run: run, shortTitle: shortTitle, fullName: fullName, strengthOf: strengthOf, findByScan: findByScan, index: index, STRENGTHS: STRENGTHS, flavorGroups: flavorGroups, FLAVORS: FLAV.map(function (x) { return x[0]; }), ADMIN: ADMIN, WRITE: WRITE, WH: WH, STATUSES: STATUSES };
+  return { run: run, shortTitle: shortTitle, fullName: fullName, strengthOf: strengthOf, findByScan: findByScan, gtinOf: gtinOf, index: index, STRENGTHS: STRENGTHS, flavorGroups: flavorGroups, FLAVORS: FLAV.map(function (x) { return x[0]; }), ADMIN: ADMIN, WRITE: WRITE, WH: WH, STATUSES: STATUSES };
 })();
