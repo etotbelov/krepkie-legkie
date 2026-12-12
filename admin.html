@@ -215,12 +215,12 @@ function viewStock() {
     <div class="tile"><div>Офис</div><b>${fmt(sum(p => p.off))} шт</b><div>${rub(sum(p => p.off * p.p))}</div></div>
     <div class="tile"><div>В бронях</div><b>${fmt(sum(p => p.res))} шт</b><div>${rub(sum(p => p.res * p.p))}</div></div>
     <div class="tile"><div>Без штрихкода</div><b>${fmt(P.filter(p => !p.b).length)}</b></div></div>
-    <div class="row"><input class="in" id="sq" type="search" placeholder="Поиск по названию, коду, штрихкоду" style="flex:1;min-width:220px">
+    <div class="row"><input class="in" id="sq" type="search" placeholder="Поиск по названию, коду, EAN" style="flex:1;min-width:220px">
     <select class="in" id="sf"><option value="">Все</option><option value="in">Есть в наличии</option><option value="zero">Нет в наличии</option><option value="nob">Без штрихкода</option><option value="neg">Минусовые</option></select></div>
     <div class="scroll" style="max-height:70vh"><table><thead><tr><th>Товар</th><th>Внешний код</th><th class="n">Цена</th><th class="n">Дом</th><th class="n">Офис</th><th class="n">В брони</th><th class="n">Доступно</th><th class="n">Сумма</th></tr></thead><tbody id="sb"></tbody></table></div>`;
   const draw = () => {
     const q = $('sq').value.trim().toLowerCase(), f = $('sf').value;
-    const r = P.filter(p => (!q || (p.n + ' ' + p.c + ' ' + p.b).toLowerCase().includes(q)) &&
+    const r = P.filter(p => (!q || (p.n + ' ' + p.c + ' ' + p.b + ' ' + (p.e || '')).toLowerCase().includes(q)) &&
       (!f || (f === 'in' && p.dom + p.off > 0) || (f === 'zero' && p.dom + p.off <= 0) || (f === 'nob' && !p.b) || (f === 'neg' && (p.dom < 0 || p.off < 0))));
     const c = v => `<td class="n${v < 0 ? ' neg' : ''}">${v}</td>`;
     $('sb').innerHTML = r.map(p => `<tr><td>${E(KL.fullName(p))} <span class="code">${E(p.c)}</span></td><td class="code">${E(p.b) || '—'}</td><td class="n">${rub(p.p)}</td>
