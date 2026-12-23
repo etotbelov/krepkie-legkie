@@ -54,7 +54,7 @@ var KL = (function () {
 
   function int(v) { var n = Math.floor(Number(v)); return isFinite(n) ? n : 0; }
   function err(m) { return { ok: false, error: m }; }
-  function index(s) { var m = {}; s.products.forEach(function (p) { m[p.c] = p; }); s.products.forEach(function (p) { if (p.b && !m[p.b]) m[p.b] = p; }); return m; }
+  function index(s) { var m = Object.create(null); s.products.forEach(function (p) { m[p.c] = p; }); s.products.forEach(function (p) { if (p.b && !m[p.b]) m[p.b] = p; }); return m; }
   // Код со сканера: точный код/штрихкод или длинный код экземпляра, внутри которого есть штрихкод товара.
   // Код маркировки «Честный знак»: 01+GTIN14+21+серия, или короткий табачный: GTIN14 в начале. Возвращает EAN-13.
   function gtinOf(v) {
@@ -121,11 +121,12 @@ var KL = (function () {
     reserve: function (s, a, now) {
       var name = String(a.name || '').trim().slice(0, 60);
       if (!name) return err('Укажи имя');
-      var want = {};
-      (a.items || []).forEach(function (it) { var q = int(it.q); if (q > 0) want[it.c] = (want[it.c] || 0) + q; });
+      // Код приводим к коду товара: штрихкод и код товара это одна и та же позиция
+      var want = Object.create(null), m = index(s);
+      (a.items || []).forEach(function (it) { var q = int(it.q), p = m[it.c], c = p ? p.c : String(it.c); if (q > 0) want[c] = (want[c] || 0) + q; });
       var codes = Object.keys(want);
       if (!codes.length) return err('Корзина пуста');
-      var m = index(s), r = reserved(s), short = [];
+      var r = reserved(s), short = [];
       codes.forEach(function (c) {
         var p = m[c];
         var av = p && p.show !== false ? Math.max(0, avail(p, r)) : 0;
@@ -260,7 +261,7 @@ var KL = (function () {
   var WRITE = ['reserve', 'setStatus', 'setQty', 'inventory', 'receive', 'move', 'writeoff', 'linkCode'];
 
   function run(s, a, now) {
-    var f = A[a && a.action];
+    var f = a && Object.prototype.hasOwnProperty.call(A, a.action) && A[a.action];
     if (!f) return err('Неизвестное действие');
     try { return f(s, a, now); } catch (e) { return err(String(e && e.message || e)); }
   }
@@ -269,7 +270,8 @@ var KL = (function () {
 })();
 // ===== Google Apps Script: веб-API над таблицей =====
 // Установка: Расширения → Apps Script, вставить этот файл целиком в Code.gs,
-// Настройки проекта → Свойства скрипта: ADMIN_KEY = ваш пароль для админки.
+// Настройки проекта → Свойства скрипта: ADMIN_KEY = ваш пароль для админки,
+// FRIEND_CODE = кодовое слово для друзей (без него бронь не примут; если свойства нет, бронировать может любой).
 // Необязательно: BOT_TOKEN и OWNER_CHAT_ID, чтобы получать брони в Telegram.
 // Развернуть → Новое развертывание → Веб-приложение, «Выполнять как: я», «Доступ: все».
 
@@ -279,7 +281,14 @@ var UNIT_HEAD = ['Код пачки (DataMatrix)', 'Код товара', 'EAN',
 
 function num_(v) { var n = parseFloat(String(v).replace(/\s/g, '').replace(',', '.')); return isFinite(n) ? n : 0; }
 function sheet_(name) { var s = SpreadsheetApp.getActive().getSheetByName(name); if (!s) throw new Error('Нет листа ' + name); return s; }
-function rows_(name) { var v = sheet_(name).getDataRange().getDisplayValues(); v.shift(); return v; }
+function rows_(name) { var v = sheet_(name).getDataRange().getDisplayValues(); v.shift(); return v.map(function (r) { return r.map(unsafe_); }); }
+
+// Защита от формул: текст, который таблица могла бы выполнить (=, +, -, @ в начале), пишем с невидимым символом впереди.
+// При чтении символ убирается, поэтому перезапись листа ничего не накапливает.
+var GUARD = '\u200b';
+function safe_(v) { return typeof v === 'string' && /^[\s\u200b]*[=+\-@]/.test(v) ? GUARD + v : v; }
+function unsafe_(v) { return String(v).replace(/^\u200b+/, ''); }
+function safeRows_(data) { return data.map(function (r) { return r.map(safe_); }); }
 function now_() { return Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm'); }
 
 function load_(withJournal) {
@@ -317,11 +326,12 @@ function mixes_() {
   return out.filter(function (x) { return !x.off && x.parts.length; });
 }
 
-function write_(name, data, cols, textCols) {
+// formulas = true только для листа, где формулы пишет сам скрипт
+function write_(name, data, cols, textCols, formulas) {
   var sh = sheet_(name), last = sh.getLastRow();
   if (last > 1) sh.getRange(2, 1, last - 1, cols).clearContent();
   (textCols || []).forEach(function (c) { sh.getRange(2, c, Math.max(data.length, 1), 1).setNumberFormat('@'); });
-  if (data.length) sh.getRange(2, 1, data.length, cols).setValues(data);
+  if (data.length) sh.getRange(2, 1, data.length, cols).setValues(formulas ? data : safeRows_(data));
 }
 
 // Разделитель аргументов формул зависит от языка таблицы: в русской это «;».
@@ -335,20 +345,20 @@ function save_(s) {
   if (s._eDirty) {
     var ps = sheet_(SH.products);
     if (!String(ps.getRange(1, 13).getValue()).trim()) ps.getRange(1, 13).setValue('EAN (из маркировки)');
-    ps.getRange(2, 13, s.products.length, 1).setNumberFormat('@').setValues(s.products.map(function (p) { return [p.e || '']; }));
+    ps.getRange(2, 13, s.products.length, 1).setNumberFormat('@').setValues(s.products.map(function (p) { return [safe_(p.e || '')]; }));
   }
   write_(SH.stock, s.products.map(function (p, i) {
     var r = i + 2;
     return ['=Товары!A' + r, '=Товары!F' + r, p.dom, p.off, '=C' + r + '+D' + r,
       '=SUMIFS(Позиции!C:C' + d + 'Позиции!B:B' + d + 'A' + r + d + 'Позиции!E:E' + d + '"активна")', '=E' + r + '-F' + r];
-  }), 7);
+  }), 7, null, true);
   var px = {}; s.products.forEach(function (p) { px[p.c] = p; });
   var sostav = function (o) { return o.items.filter(function (it) { return o.st === 'Отменена' || it.st !== 'отменена'; }).map(function (it) {
     return KL.fullName(px[it.c] || { n: it.c }) + ' × ' + it.q + (it.u ? ' [' + it.u.split(' ').join(', ') + ']' : ''); }).join('\n'); };
-  write_(SH.orders, s.orders.map(function (o) { return [o.id, o.d, o.name, o.st, o.wh, o.cm, sostav(o)]; }), 7, [2]);
+  write_(SH.orders, s.orders.map(function (o) { return [o.id, o.d, o.name, o.st, o.wh, o.cm, sostav(o)]; }), 7, [2, 3, 6, 7]);
   var items = [];
   s.orders.forEach(function (o) { o.items.forEach(function (it) { items.push([o.id, it.c, it.q, it.iss, it.st, it.u || '', KL.fullName(px[it.c] || { n: it.c })]); }); });
-  write_(SH.items, items, 7, [2, 6]);
+  write_(SH.items, items, 7, [2, 6, 7]);
   if (s._uDirty) {
     var ss = SpreadsheetApp.getActive(), sh = ss.getSheetByName(SH.units);
     if (!sh) { sh = ss.insertSheet(SH.units); sh.getRange(1, 1, 1, UNIT_HEAD.length).setValues([UNIT_HEAD]).setFontWeight('bold'); sh.setFrozenRows(1); }
@@ -359,7 +369,8 @@ function save_(s) {
     var js = sheet_(SH.journal), from = js.getLastRow() + 1;
     js.getRange(from, 1, add.length, 1).setNumberFormat('@');
     js.getRange(from, 2, add.length, 1).setNumberFormat('@');
-    js.getRange(from, 1, add.length, 7).setValues(add);
+    js.getRange(from, 7, add.length, 1).setNumberFormat('@');
+    js.getRange(from, 1, add.length, 7).setValues(safeRows_(add));
   }
 }
 
@@ -380,12 +391,21 @@ function json_(o) { return ContentService.createTextOutput(JSON.stringify(o)).se
 
 function doGet() { return json_({ ok: true, service: 'Крепкие лёгкие' }); }
 
+// Кодовое слово для друзей. Регистр, «ё» и пробелы по краям не важны.
+function word_(v) { return String(v == null ? '' : v).trim().toLowerCase().replace(/ё/g, 'е'); }
+
 function doPost(e) {
   var a;
   try { a = JSON.parse(e.postData.contents); } catch (x) { return json_({ ok: false, error: 'Плохой запрос' }); }
+  if (!a || typeof a !== 'object') return json_({ ok: false, error: 'Плохой запрос' });
   if (KL.ADMIN.indexOf(a.action) >= 0) {
     var key = PropertiesService.getScriptProperties().getProperty('ADMIN_KEY');
     if (!key || a.key !== key) return json_({ ok: false, error: 'Неверный пароль', auth: true });
+  }
+  // Проверяем до блокировки и чтения таблицы, чтобы спам не занимал очередь
+  var code = word_(PropertiesService.getScriptProperties().getProperty('FRIEND_CODE'));
+  if (a.action === 'reserve' && code && word_(a.code) !== code) {
+    return json_({ ok: false, code: true, error: word_(a.code) ? 'Кодовое слово не подошло' : 'Нужно кодовое слово. Обнови страницу и введи его' });
   }
   var write = KL.WRITE.indexOf(a.action) >= 0, lock = LockService.getScriptLock();
   if (write && !lock.tryLock(20000)) return json_({ ok: false, error: 'Сервер занят, попробуй ещё раз' });
@@ -393,6 +413,7 @@ function doPost(e) {
     var s = load_(a.action === 'journal');
     var res = KL.run(s, a, now_());
     if (write && res.ok) { save_(s); SpreadsheetApp.flush(); }
+    if (a.action === 'catalog' && res.ok) res.code = !!code;
     if (a.action === 'reserve' && res.ok) notify_(s, res.id);
     return json_(res);
   } catch (x) {
