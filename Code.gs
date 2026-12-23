@@ -110,6 +110,14 @@ var KL = (function () {
     return { map: out, unknown: unknown, idx: m };
   }
 
+  // Люди из Telegram: s.people[id] = {id, n, u, st, d}. Новый человек бронирует сразу, но до одобрения только один раз.
+  var WAIT = 'ждёт', YES = 'одобрен', NO = 'заблокирован';
+  function activeOf(s, tg) { return s.orders.filter(function (o) { return o.tg && String(o.tg) === String(tg) && (o.st === 'Новая' || o.st === 'Собрана'); }); }
+  function cancel(s, o, now) {
+    o.items.forEach(function (it) { if (it.st === 'активна') { it.st = 'отменена'; log(s, now, it.c, '', 'Отмена брони', it.q, o.id); } });
+    o.st = 'Отменена';
+  }
+
   var A = {
     catalog: function (s) {
       var r = reserved(s);
@@ -121,6 +129,14 @@ var KL = (function () {
     reserve: function (s, a, now) {
       var name = String(a.name || '').trim().slice(0, 60);
       if (!name) return err('Укажи имя');
+      // a.who ставит только сервер после проверки подписи Telegram (в демо-режиме его нет)
+      var w = a.who, who = null;
+      if (w) {
+        who = (s.people || {})[w.id] || { id: w.id, st: WAIT, d: now };
+        if (w.owner) who.st = YES;
+        if (who.st === NO) return err('Бронь недоступна. Напиши хозяину');
+        if (who.st !== YES && activeOf(s, w.id).length) return err('Твоя первая бронь ещё ждёт одобрения. После него можно бронировать дальше');
+      }
       // Код приводим к коду товара: штрихкод и код товара это одна и та же позиция
       var want = Object.create(null), m = index(s);
       (a.items || []).forEach(function (it) { var q = int(it.q), p = m[it.c], c = p ? p.c : String(it.c); if (q > 0) want[c] = (want[c] || 0) + q; });
@@ -137,10 +153,27 @@ var KL = (function () {
       var o = { id: s.seq, d: now, name: name, st: 'Новая', wh: '', cm: String(a.cm || '').slice(0, 200), items: [] };
       codes.forEach(function (c) { o.items.push({ c: c, q: want[c], iss: 0, st: 'активна' }); log(s, now, c, '', 'Бронь', want[c], o.id); });
       s.orders.push(o);
-      return { ok: true, id: o.id };
+      if (who) { who.n = w.n; who.u = w.u; o.tg = w.id; s.people = s.people || {}; s.people[w.id] = who; s._pDirty = true; }
+      return { ok: true, id: o.id, pending: !!who && who.st !== YES };
     },
 
-    orders: function (s) { return { ok: true, orders: s.orders.slice().reverse() }; },
+    orders: function (s) { return { ok: true, orders: s.orders.slice().reverse(), people: s.people || {} }; },
+
+    // Человек и его открытые брони: для страницы одобрения
+    person: function (s, a) {
+      var p = (s.people || {})[a.id], m = index(s); if (!p) return err('Человек не найден');
+      return { ok: true, person: p, orders: activeOf(s, a.id).map(function (o) {
+        return { id: o.id, d: o.d, name: o.name, cm: o.cm, items: o.items.filter(function (it) { return it.st === 'активна'; }).map(function (it) { return { t: fullName(m[it.c] || { n: it.c }), q: it.q }; }) };
+      }) };
+    },
+
+    // yes = true: одобрить или разблокировать; иначе заблокировать и отменить открытые брони
+    approve: function (s, a, now) {
+      var p = (s.people || {})[a.id]; if (!p) return err('Человек не найден');
+      p.st = a.yes === true ? YES : NO; s._pDirty = true;
+      if (p.st === NO) activeOf(s, a.id).forEach(function (o) { cancel(s, o, now); });
+      return { ok: true, st: p.st };
+    },
 
     stock: function (s) {
       var r = reserved(s);
@@ -183,7 +216,7 @@ var KL = (function () {
         });
         unitsMark(s, a.units, function (v) { return findByScan(s.products, m, v); }, 'Выдача', o.id, w, now);
       }
-      if (to === 'Отменена') o.items.forEach(function (it) { if (it.st === 'активна') { it.st = 'отменена'; log(s, now, it.c, '', 'Отмена брони', it.q, o.id); } });
+      if (to === 'Отменена') cancel(s, o, now);
       if (a.cm != null) o.cm = String(a.cm).slice(0, 200);
       o.st = to;
       return { ok: true };
@@ -257,8 +290,8 @@ var KL = (function () {
     }
   };
 
-  var ADMIN = ['orders', 'stock', 'journal', 'setStatus', 'setQty', 'inventory', 'receive', 'move', 'writeoff', 'linkCode'];
-  var WRITE = ['reserve', 'setStatus', 'setQty', 'inventory', 'receive', 'move', 'writeoff', 'linkCode'];
+  var ADMIN = ['orders', 'person', 'approve', 'stock', 'journal', 'setStatus', 'setQty', 'inventory', 'receive', 'move', 'writeoff', 'linkCode'];
+  var WRITE = ['reserve', 'approve', 'setStatus', 'setQty', 'inventory', 'receive', 'move', 'writeoff', 'linkCode'];
 
   function run(s, a, now) {
     var f = a && Object.prototype.hasOwnProperty.call(A, a.action) && A[a.action];
@@ -271,11 +304,13 @@ var KL = (function () {
 // ===== Google Apps Script: веб-API над таблицей =====
 // Установка: Расширения → Apps Script, вставить этот файл целиком в Code.gs,
 // Настройки проекта → Свойства скрипта: ADMIN_KEY = ваш пароль для админки,
-// FRIEND_CODE = кодовое слово для друзей (без него бронь не примут; если свойства нет, бронировать может любой).
-// Необязательно: BOT_TOKEN и OWNER_CHAT_ID, чтобы получать брони в Telegram.
+// BOT_TOKEN = токен бота (без него брони не принимаются), OWNER_CHAT_ID = ваш id в Telegram (уведомления и одобрение новых людей).
 // Развернуть → Новое развертывание → Веб-приложение, «Выполнять как: я», «Доступ: все».
 
-var SH = { products: 'Товары', stock: 'Остатки', orders: 'Брони', items: 'Позиции', journal: 'Журнал', mixes: 'Миксы', units: 'Экземпляры' };
+var SH = { products: 'Товары', stock: 'Остатки', orders: 'Брони', items: 'Позиции', journal: 'Журнал', mixes: 'Миксы', units: 'Экземпляры', people: 'Люди' };
+var SITE = 'https://etotbelov.github.io/krepkie-legkie/';
+// Лист «Люди»: кто бронировал через Telegram. Статус можно править руками: ждёт, одобрен, заблокирован.
+var PEOPLE_HEAD = ['Telegram id', 'Имя', 'Ник', 'Статус', 'Первая бронь'];
 // Лист «Экземпляры»: длинные коды пачек (DataMatrix), которые ушли со склада. Защищает от двойного списания одной пачки.
 var UNIT_HEAD = ['Код пачки (DataMatrix)', 'Код товара', 'EAN', 'Операция', '№ брони', 'Дата', 'Склад'];
 
@@ -301,7 +336,7 @@ function load_(withJournal) {
   var orders = [], byId = {}, seq = 1000;
   rows_(SH.orders).forEach(function (r) {
     if (!String(r[0]).trim()) return;
-    var o = { id: num_(r[0]), d: r[1], name: r[2], st: r[3], wh: r[4], cm: r[5], items: [] };
+    var o = { id: num_(r[0]), d: r[1], name: r[2], st: r[3], wh: r[4], cm: r[5], tg: String(r[7] || '').trim(), items: [] };
     orders.push(o); byId[o.id] = o; seq = Math.max(seq, o.id);
   });
   rows_(SH.items).forEach(function (r) {
@@ -311,7 +346,9 @@ function load_(withJournal) {
   var journal = withJournal ? rows_(SH.journal).map(function (r) { return { d: r[0], c: r[1], wh: r[2], t: r[3], q: num_(r[4]), id: r[5], cm: r[6] }; }) : [];
   var units = {}, us = SpreadsheetApp.getActive().getSheetByName(SH.units);
   if (us) rows_(SH.units).forEach(function (r) { var v = String(r[0]).trim(); if (v) units[v] = { c: String(r[1]).trim(), t: r[3], id: r[4], d: r[5], wh: r[6] }; });
-  return { products: products, orders: orders, seq: seq, journal: journal, _j0: journal.length, mixes: mixes_(), units: units };
+  var people = Object.create(null), stOf = function (v) { v = String(v).trim().toLowerCase(); return v === 'одобрен' || v === 'заблокирован' ? v : 'ждёт'; };
+  if (SpreadsheetApp.getActive().getSheetByName(SH.people)) rows_(SH.people).forEach(function (r) { var id = String(r[0]).trim(); if (id) people[id] = { id: id, n: r[1], u: r[2], st: stOf(r[3]), d: r[4] }; });
+  return { people: people, products: products, orders: orders, seq: seq, journal: journal, _j0: journal.length, mixes: mixes_(), units: units };
 }
 
 // Лист «Миксы»: строка с названием начинает микс, следующие строки без названия добавляют к нему вкусы.
@@ -340,6 +377,11 @@ function sep_() {
   return /^(en|ja|zh|ko|th|he|iw|hi|ms|fil|tl|ar|ur)/.test(loc) ? ',' : ';';
 }
 
+function ensure_(name, head) {
+  var ss = SpreadsheetApp.getActive(); if (ss.getSheetByName(name)) return;
+  var sh = ss.insertSheet(name); sh.getRange(1, 1, 1, head.length).setValues([head]).setFontWeight('bold'); sh.setFrozenRows(1);
+}
+
 function save_(s) {
   var d = sep_();
   if (s._eDirty) {
@@ -355,13 +397,18 @@ function save_(s) {
   var px = {}; s.products.forEach(function (p) { px[p.c] = p; });
   var sostav = function (o) { return o.items.filter(function (it) { return o.st === 'Отменена' || it.st !== 'отменена'; }).map(function (it) {
     return KL.fullName(px[it.c] || { n: it.c }) + ' × ' + it.q + (it.u ? ' [' + it.u.split(' ').join(', ') + ']' : ''); }).join('\n'); };
-  write_(SH.orders, s.orders.map(function (o) { return [o.id, o.d, o.name, o.st, o.wh, o.cm, sostav(o)]; }), 7, [2, 3, 6, 7]);
+  var os = sheet_(SH.orders);
+  if (!String(os.getRange(1, 8).getValue()).trim()) os.getRange(1, 8).setValue('Telegram id');
+  write_(SH.orders, s.orders.map(function (o) { return [o.id, o.d, o.name, o.st, o.wh, o.cm, sostav(o), o.tg || '']; }), 8, [2, 3, 6, 7, 8]);
   var items = [];
   s.orders.forEach(function (o) { o.items.forEach(function (it) { items.push([o.id, it.c, it.q, it.iss, it.st, it.u || '', KL.fullName(px[it.c] || { n: it.c })]); }); });
   write_(SH.items, items, 7, [2, 6, 7]);
+  if (s._pDirty) {
+    ensure_(SH.people, PEOPLE_HEAD);
+    write_(SH.people, Object.keys(s.people).map(function (id) { var p = s.people[id]; return [id, p.n, p.u, p.st, p.d]; }), 5, [1, 2, 3, 5]);
+  }
   if (s._uDirty) {
-    var ss = SpreadsheetApp.getActive(), sh = ss.getSheetByName(SH.units);
-    if (!sh) { sh = ss.insertSheet(SH.units); sh.getRange(1, 1, 1, UNIT_HEAD.length).setValues([UNIT_HEAD]).setFontWeight('bold'); sh.setFrozenRows(1); }
+    ensure_(SH.units, UNIT_HEAD);
     write_(SH.units, Object.keys(s.units).map(function (v) { var u = s.units[v]; return [v, u.c, KL.gtinOf(v), u.t, u.id, u.d, u.wh]; }), 7, [1, 2, 3, 6]);
   }
   var add = s.journal.slice(s._j0).map(function (j) { return [j.d, j.c, j.wh, j.t, j.q, j.id, j.cm]; });
@@ -374,16 +421,24 @@ function save_(s) {
   }
 }
 
-// Уведомление владельцу в Telegram (необязательно): свойства скрипта BOT_TOKEN и OWNER_CHAT_ID
-function notify_(s, id) {
-  var pr = PropertiesService.getScriptProperties(), token = pr.getProperty('BOT_TOKEN'), chat = pr.getProperty('OWNER_CHAT_ID');
+// Уведомление владельцу в Telegram: свойства скрипта BOT_TOKEN и OWNER_CHAT_ID
+function notify_(s, id, pending) {
+  var pr = PropertiesService.getScriptProperties(), token = String(pr.getProperty('BOT_TOKEN') || '').trim(), chat = String(pr.getProperty('OWNER_CHAT_ID') || '').trim();
   if (!token || !chat) return;
   try {
     var o = s.orders.filter(function (x) { return x.id === id; })[0], idx = {}, sum = 0;
     s.products.forEach(function (p) { idx[p.c] = p; });
     var lines = o.items.map(function (it) { var p = idx[it.c] || {}; sum += it.q * (p.p || 0); return '• ' + KL.fullName(p.n ? p : { n: it.c }) + ' × ' + it.q; });
     var text = 'Новая бронь №' + id + ' от ' + o.name + '\n' + lines.join('\n') + '\nИтого: ' + sum + ' ₽' + (o.cm ? '\nКомментарий: ' + o.cm : '');
-    UrlFetchApp.fetch('https://api.telegram.org/bot' + token + '/sendMessage', { method: 'post', payload: { chat_id: chat, text: text }, muteHttpExceptions: true });
+    var p = (s.people || {})[o.tg], send = function (extra) {
+      var body = { chat_id: chat, text: text }; for (var k in extra) body[k] = extra[k];
+      return UrlFetchApp.fetch('https://api.telegram.org/bot' + token + '/sendMessage', { method: 'post', payload: body, muteHttpExceptions: true }).getResponseCode() === 200;
+    };
+    if (p) text += '\nTelegram: ' + p.n + (p.u ? ' @' + p.u : '');
+    if (!pending) { send(); return; }
+    text += '\n\nЭто новый человек. Бронь отложена и ждёт твоего решения.';
+    // Кнопка открывает страницу с двумя кнопками: от предпросмотра ссылки ничего не сработает
+    if (!send({ reply_markup: JSON.stringify({ inline_keyboard: [[{ text: 'Одобрить или отклонить', web_app: { url: SITE + 'approve.html?id=' + p.id } }]] }) })) send();
   } catch (e) {}
 }
 
@@ -391,8 +446,34 @@ function json_(o) { return ContentService.createTextOutput(JSON.stringify(o)).se
 
 function doGet() { return json_({ ok: true, service: 'Крепкие лёгкие' }); }
 
-// Кодовое слово для друзей. Регистр, «ё» и пробелы по краям не важны.
-function word_(v) { return String(v == null ? '' : v).trim().toLowerCase().replace(/ё/g, 'е'); }
+// Кто открыл каталог: Telegram подписывает initData токеном бота, подделать её без токена нельзя.
+function bytes_(s) { return Utilities.newBlob(s).getBytes(); }
+function tgUser_(initData) {
+  var pr = PropertiesService.getScriptProperties(), token = String(pr.getProperty('BOT_TOKEN') || '').trim();
+  if (!token) return { error: 'Бронь пока не работает: хозяин не подключил бота' };
+  if (!initData || typeof initData !== 'string' || initData.length > 8000) return { error: 'Бронь только в Telegram. Открой каталог через бота' };
+  var bad = { error: 'Telegram не подтвердил вход. Закрой каталог и открой его из бота заново' }, f = Object.create(null);
+  try {
+    initData.split('&').forEach(function (kv) { var i = kv.indexOf('='); f[decodeURIComponent(kv.slice(0, i))] = decodeURIComponent(kv.slice(i + 1).replace(/\+/g, ' ')); });
+    var check = Object.keys(f).filter(function (k) { return k !== 'hash'; }).sort().map(function (k) { return k + '=' + f[k]; }).join('\n');
+    var secret = Utilities.computeHmacSha256Signature(bytes_(token), bytes_('WebAppData'));
+    var hash = Utilities.computeHmacSha256Signature(bytes_(check), secret).map(function (x) { return ('0' + (x & 255).toString(16)).slice(-2); }).join('');
+    if (hash !== f.hash) return bad;
+    // Подпись живёт сутки
+    if (!(Date.now() / 1000 - Number(f.auth_date) < 86400)) return bad;
+    var u = JSON.parse(f.user);
+    if (!u.id || u.is_bot) return bad;
+    return { id: String(u.id), n: [u.first_name, u.last_name].filter(Boolean).join(' ').slice(0, 100), u: String(u.username || ''),
+      owner: String(u.id) === String(pr.getProperty('OWNER_CHAT_ID') || '').trim() };
+  } catch (x) { return bad; }
+}
+
+// Имя бота для кнопки «Открыть в Telegram» в обычном браузере
+function botName_() {
+  var token = String(PropertiesService.getScriptProperties().getProperty('BOT_TOKEN') || '').trim(); if (!token) return '';
+  var cache = CacheService.getScriptCache(), n = cache.get('bot'); if (n) return n;
+  try { n = JSON.parse(UrlFetchApp.fetch('https://api.telegram.org/bot' + token + '/getMe', { muteHttpExceptions: true }).getContentText()).result.username; cache.put('bot', n, 21600); return n; } catch (x) { return ''; }
+}
 
 function doPost(e) {
   var a;
@@ -400,12 +481,16 @@ function doPost(e) {
   if (!a || typeof a !== 'object') return json_({ ok: false, error: 'Плохой запрос' });
   if (KL.ADMIN.indexOf(a.action) >= 0) {
     var key = PropertiesService.getScriptProperties().getProperty('ADMIN_KEY');
-    if (!key || a.key !== key) return json_({ ok: false, error: 'Неверный пароль', auth: true });
+    // Одобрять людей хозяин может и без пароля: из своего Telegram
+    var own = (a.action === 'person' || a.action === 'approve') && a.tg && tgUser_(a.tg).owner === true;
+    if (!own && (!key || a.key !== key)) return json_({ ok: false, error: 'Неверный пароль', auth: true });
   }
-  // Проверяем до блокировки и чтения таблицы, чтобы спам не занимал очередь
-  var code = word_(PropertiesService.getScriptProperties().getProperty('FRIEND_CODE'));
-  if (a.action === 'reserve' && code && word_(a.code) !== code) {
-    return json_({ ok: false, code: true, error: word_(a.code) ? 'Кодовое слово не подошло' : 'Нужно кодовое слово. Обнови страницу и введи его' });
+  // Проверяем до блокировки и чтения таблицы, чтобы чужие запросы не занимали очередь
+  delete a.who;
+  if (a.action === 'reserve') {
+    var who = tgUser_(a.tg);
+    if (who.error) return json_({ ok: false, error: who.error });
+    a.who = who;
   }
   var write = KL.WRITE.indexOf(a.action) >= 0, lock = LockService.getScriptLock();
   if (write && !lock.tryLock(20000)) return json_({ ok: false, error: 'Сервер занят, попробуй ещё раз' });
@@ -413,8 +498,8 @@ function doPost(e) {
     var s = load_(a.action === 'journal');
     var res = KL.run(s, a, now_());
     if (write && res.ok) { save_(s); SpreadsheetApp.flush(); }
-    if (a.action === 'catalog' && res.ok) res.code = !!code;
-    if (a.action === 'reserve' && res.ok) notify_(s, res.id);
+    if (a.action === 'catalog' && res.ok) { res.tg = true; res.bot = botName_(); }
+    if (a.action === 'reserve' && res.ok) notify_(s, res.id, res.pending);
     return json_(res);
   } catch (x) {
     return json_({ ok: false, error: String(x && x.message || x) });

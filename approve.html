@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Новый человек</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:#0b0714;color:#f4ecff;font:16px/1.45 system-ui,sans-serif}
+main{max-width:520px;margin:0 auto;padding:24px 16px}
+h1{font-size:22px;line-height:1.2;margin:0 0 4px;overflow-wrap:anywhere}
+a{color:#22e5ff}
+.mut{color:#a597b8;font-size:14px;margin:0 0 16px}
+.card{background:#1a1029;border:1px solid #2c1f42;border-radius:14px;padding:14px;margin:0 0 12px;overflow-wrap:anywhere}
+.card ul{margin:8px 0 0;padding-left:18px}
+button{width:100%;height:52px;border-radius:14px;border:1px solid #2c1f42;background:transparent;color:inherit;font:inherit;font-weight:700;margin-top:10px;cursor:pointer}
+button.pri{background:#ff2e88;border-color:#ff2e88;color:#fff}
+button:disabled{opacity:.5}
+:focus-visible{outline:2px solid #22e5ff;outline-offset:2px}
+.err{color:#ff5470;font-weight:700}
+</style>
+</head>
+<body>
+<main id="m"><p class="mut">Загружаю…</p></main>
+<script src="config.js"></script>
+<script src="logic.js"></script>
+<script src="api.js"></script>
+<script>
+{
+// Открывается кнопкой из уведомления. Решение только по нажатию, сама загрузка ничего не меняет.
+const m = document.getElementById('m');
+const E = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const TG = window.Telegram?.WebApp, tg = TG?.initData || new URLSearchParams(location.hash.slice(1)).get('tgWebAppData') || '';
+const id = new URLSearchParams(location.search).get('id') || '';
+const fail = r => `<p class="err" role="alert">${E(r.auth ? 'Открой эту страницу кнопкой из уведомления бота или сначала войди в админку.' : r.error)}</p>`;
+async function show(note) {
+  const r = await KLAPI.call('person', { id, tg });
+  if (!r.ok) { m.innerHTML = fail(r); return; }
+  const p = r.person;
+  m.innerHTML = `<h1>${E(p.n)}</h1><p class="mut">${p.u ? `<a href="https://t.me/${encodeURIComponent(p.u)}">@${E(p.u)}</a> · ` : ''}${E(p.st)}</p>
+    ${note ? `<p role="status"><b>${E(note)}</b></p>` : ''}
+    ${r.orders.map(o => `<div class="card"><b>№ ${E(o.id)}, ${E(o.name)}</b>${o.cm ? `<div>${E(o.cm)}</div>` : ''}<ul>${o.items.map(i => `<li>${E(i.t)} × ${E(i.q)}</li>`).join('')}</ul></div>`).join('')}
+    ${p.st !== 'одобрен' ? `<button class="pri" type="button" data-yes="1">${p.st === 'ждёт' ? 'Одобрить' : 'Разблокировать'}</button>` : ''}
+    ${p.st !== 'заблокирован' ? `<button type="button" data-yes="0">${p.st === 'ждёт' ? 'Отклонить и заблокировать' : 'Заблокировать и отменить брони'}</button>` : ''}`;
+}
+m.addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  m.querySelectorAll('button').forEach(x => x.disabled = true);
+  const yes = b.dataset.yes === '1', r = await KLAPI.call('approve', { id, yes, tg });
+  if (r.ok) show(yes ? 'Готово, теперь бронирует свободно.' : 'Готово, брони отменены, пачки снова доступны.');
+  else { m.querySelectorAll('button').forEach(x => x.disabled = false); m.querySelector('.err')?.remove(); m.insertAdjacentHTML('beforeend', fail(r)); }
+});
+try { TG?.ready(); } catch (e) {}
+show();
+}
+</script>
+</body>
+</html>
