@@ -54,7 +54,7 @@ var KL = (function () {
 
   function int(v) { var n = Math.floor(Number(v)); return isFinite(n) ? n : 0; }
   function err(m) { return { ok: false, error: m }; }
-  function index(s) { var m = {}; s.products.forEach(function (p) { m[p.c] = p; }); s.products.forEach(function (p) { if (p.b && !m[p.b]) m[p.b] = p; }); return m; }
+  function index(s) { var m = Object.create(null); s.products.forEach(function (p) { m[p.c] = p; }); s.products.forEach(function (p) { if (p.b && !m[p.b]) m[p.b] = p; }); return m; }
   // Код со сканера: точный код/штрихкод или длинный код экземпляра, внутри которого есть штрихкод товара.
   // Код маркировки «Честный знак»: 01+GTIN14+21+серия, или короткий табачный: GTIN14 в начале. Возвращает EAN-13.
   function gtinOf(v) {
@@ -121,11 +121,12 @@ var KL = (function () {
     reserve: function (s, a, now) {
       var name = String(a.name || '').trim().slice(0, 60);
       if (!name) return err('Укажи имя');
-      var want = {};
-      (a.items || []).forEach(function (it) { var q = int(it.q); if (q > 0) want[it.c] = (want[it.c] || 0) + q; });
+      // Код приводим к коду товара: штрихкод и код товара это одна и та же позиция
+      var want = Object.create(null), m = index(s);
+      (a.items || []).forEach(function (it) { var q = int(it.q), p = m[it.c], c = p ? p.c : String(it.c); if (q > 0) want[c] = (want[c] || 0) + q; });
       var codes = Object.keys(want);
       if (!codes.length) return err('Корзина пуста');
-      var m = index(s), r = reserved(s), short = [];
+      var r = reserved(s), short = [];
       codes.forEach(function (c) {
         var p = m[c];
         var av = p && p.show !== false ? Math.max(0, avail(p, r)) : 0;
@@ -260,7 +261,7 @@ var KL = (function () {
   var WRITE = ['reserve', 'setStatus', 'setQty', 'inventory', 'receive', 'move', 'writeoff', 'linkCode'];
 
   function run(s, a, now) {
-    var f = A[a && a.action];
+    var f = a && Object.prototype.hasOwnProperty.call(A, a.action) && A[a.action];
     if (!f) return err('Неизвестное действие');
     try { return f(s, a, now); } catch (e) { return err(String(e && e.message || e)); }
   }

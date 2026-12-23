@@ -187,8 +187,14 @@ const CFG = window.KL_CONFIG || {}, BR = CFG.brands || {};
 let MIXES = window.KL_MIXES || [];
 const FC = { 'Ягоды': '#d6336c', 'Фрукты': '#f08c00', 'Цитрусы': '#f5c400', 'Тропические': '#2fb344', 'Десерты и сладости': '#a0642b', 'Напитки и коктейли': '#228be6', 'Чай': '#7a8f2a', 'Свежие и мятные': '#15aabf', 'Травы и пряности': '#7048e8', 'Табачные': '#6b4f3a' };
 const fc = g => FC[g] || '#868e96';
-const CK = 'kl-cart', NK = 'kl-name', CALK = 'kl-calc';
+const CK = 'kl-cart', NK = 'kl-name', WK = 'kl-word', CALK = 'kl-calc';
 let P = [], byC = {}, G = [], cart = {}, f = { br: [], s: [], g: [], sort: 'br' }, auto = false;
+// Кодовое слово: сервер говорит, нужно ли оно. Ссылка вида ?k=слово вводит его за друга.
+let needCode = false;
+try {
+  const u = new URL(location.href), k = u.searchParams.get('k');
+  if (k) { KLAPI.store(WK, k.trim()); u.searchParams.delete('k'); history.replaceState(null, '', u); }
+} catch (e) {}
 let calc = { people: 4, hookahs: 0, hours: 3, bowl: 18 };
 const openB = new Set();
 try { cart = JSON.parse(KLAPI.store(CK) || '{}') || {}; } catch (e) { cart = {}; }
@@ -381,13 +387,14 @@ function cartView(msg, short) {
   if (!ids.length) { if (sheetMode === 'c') closeSheet(); return; }
   const sh = {}; (short || []).forEach(x => sh[x.c] = x.a);
   const u = TG?.initDataUnsafe?.user, tgName = u ? [u.first_name, u.last_name].filter(Boolean).join(' ') : '';
-  const prevName = $('name')?.value, prevCm = $('cm')?.value, calcOpen = $('calcDet')?.open;
+  const prevName = $('name')?.value, prevCm = $('cm')?.value, prevWord = $('word')?.value, calcOpen = $('calcDet')?.open;
   $('panel').innerHTML = `<div class="grab"></div><div class="ph"><h2 id="sheetT">Твоя бронь</h2><button class="x" type="button" data-close aria-label="Закрыть">×</button></div>
     ${ids.map(c => { const p = byC[c]; return `<div class="ln"><div><div class="nm">${E(p.br)}${lineKey(p.l) ? ' ' + E(p.l) : ''} ${E(p.t)}</div><div class="ds">${E(p.w)} г · ${rub(p.p)}</div>
       ${c in sh ? `<div class="warn">Осталось ${sh[c]}</div>` : ''}</div>${ctl(p)}</div>`; }).join('')}
     <div class="tot"><span>Итого · ${cartGrams()} г</span><span>${rub(sum)}</span></div>
     <details id="calcDet"${calcOpen ? ' open' : ''} style="margin-bottom:6px"><summary class="lnk" style="cursor:pointer">Хватит ли на компанию? Посчитать</summary><div class="calc" id="calcCart" style="margin-top:10px">${calcHTML()}</div></details>
     <form id="form"><label for="name">Как тебя зовут</label><input class="in" id="name" maxlength="60" required autocomplete="given-name" value="${E(prevName ?? (KLAPI.store(NK) || tgName))}">
+    ${needCode && !KLAPI.store(WK) ? `<label for="word">Кодовое слово от хозяина</label><input class="in" id="word" maxlength="60" required autocomplete="off" autocapitalize="none" value="${E(prevWord || '')}">` : ''}
     <label for="cm">Комментарий, если нужен</label><textarea class="in" id="cm" maxlength="200" placeholder="Когда удобно забрать">${E(prevCm || '')}</textarea>
     ${msg ? `<p class="err">${E(msg)}</p>` : ''}<button class="btn pri" style="width:100%;margin-top:16px" id="send" type="submit"${TG ? ' hidden' : ''}>Забронировать</button></form>`;
   if (sheetMode !== 'c') openSheet('c');
@@ -406,14 +413,17 @@ let sending = false;
 async function submit() {
   const nameEl = $('name'); if (!nameEl || sending) return;
   const name = nameEl.value.trim(); if (!name) { nameEl.focus(); return; }
+  const wordEl = $('word'), code = wordEl ? wordEl.value.trim() : KLAPI.store(WK) || '';
+  if (wordEl && !code) { wordEl.focus(); return; }
   sending = true; KLAPI.store(NK, name);
   const btn = $('send'); btn.disabled = true; btn.textContent = 'Отправляю…'; TG?.MainButton?.showProgress();
   const items = Object.keys(cart).filter(c => byC[c]).map(c => ({ c, q: cart[c] }));
-  const r = await KLAPI.call('reserve', { name, cm: $('cm').value, items, tg: TG?.initData || '' });
+  const r = await KLAPI.call('reserve', { name, cm: $('cm').value, items, code, tg: TG?.initData || '' });
   TG?.MainButton?.hideProgress(); sending = false;
-  if (r.ok) { const got = items.map(it => [byC[it.c], it.q]); cart = {}; saveCart(); await load(); doneView(r.id, got); }
+  if (r.ok) { if (code) KLAPI.store(WK, code); const got = items.map(it => [byC[it.c], it.q]); cart = {}; saveCart(); await load(); doneView(r.id, got); }
   else {
     if (r.short) { await load(); r.short.forEach(x => { if (x.a) cart[x.c] = Math.min(cart[x.c], x.a); else delete cart[x.c]; }); saveCart(); bar(); }
+    if (r.code) { needCode = true; KLAPI.store(WK, null); }
     cartView(r.error || 'Не получилось', r.short);
   }
 }
@@ -421,6 +431,7 @@ async function submit() {
 function apply(r) {
   P = r.products.map(p => Object.assign(p, { s: p.s || KL.strengthOf(p), g: Array.isArray(p.g) ? p.g : String(p.g || '').split(/\s*,\s*/).filter(Boolean) }));
   byC = {}; P.forEach(p => byC[p.c] = p);
+  needCode = !!r.code;
   if (r.mixes?.length) MIXES = r.mixes;
   group();
   act(); if (sheetMode !== 'd') render(); bar();
