@@ -110,6 +110,14 @@ var KL = (function () {
     return { map: out, unknown: unknown, idx: m };
   }
 
+  // Люди из Telegram: s.people[id] = {id, n, u, st, d}. Новый человек бронирует сразу, но до одобрения только один раз.
+  var WAIT = 'ждёт', YES = 'одобрен', NO = 'заблокирован';
+  function activeOf(s, tg) { return s.orders.filter(function (o) { return o.tg && String(o.tg) === String(tg) && (o.st === 'Новая' || o.st === 'Собрана'); }); }
+  function cancel(s, o, now) {
+    o.items.forEach(function (it) { if (it.st === 'активна') { it.st = 'отменена'; log(s, now, it.c, '', 'Отмена брони', it.q, o.id); } });
+    o.st = 'Отменена';
+  }
+
   var A = {
     catalog: function (s) {
       var r = reserved(s);
@@ -121,6 +129,14 @@ var KL = (function () {
     reserve: function (s, a, now) {
       var name = String(a.name || '').trim().slice(0, 60);
       if (!name) return err('Укажи имя');
+      // a.who ставит только сервер после проверки подписи Telegram (в демо-режиме его нет)
+      var w = a.who, who = null;
+      if (w) {
+        who = (s.people || {})[w.id] || { id: w.id, st: WAIT, d: now };
+        if (w.owner) who.st = YES;
+        if (who.st === NO) return err('Бронь недоступна. Напиши хозяину');
+        if (who.st !== YES && activeOf(s, w.id).length) return err('Твоя первая бронь ещё ждёт одобрения. После него можно бронировать дальше');
+      }
       // Код приводим к коду товара: штрихкод и код товара это одна и та же позиция
       var want = Object.create(null), m = index(s);
       (a.items || []).forEach(function (it) { var q = int(it.q), p = m[it.c], c = p ? p.c : String(it.c); if (q > 0) want[c] = (want[c] || 0) + q; });
@@ -137,10 +153,27 @@ var KL = (function () {
       var o = { id: s.seq, d: now, name: name, st: 'Новая', wh: '', cm: String(a.cm || '').slice(0, 200), items: [] };
       codes.forEach(function (c) { o.items.push({ c: c, q: want[c], iss: 0, st: 'активна' }); log(s, now, c, '', 'Бронь', want[c], o.id); });
       s.orders.push(o);
-      return { ok: true, id: o.id };
+      if (who) { who.n = w.n; who.u = w.u; o.tg = w.id; s.people = s.people || {}; s.people[w.id] = who; s._pDirty = true; }
+      return { ok: true, id: o.id, pending: !!who && who.st !== YES };
     },
 
-    orders: function (s) { return { ok: true, orders: s.orders.slice().reverse() }; },
+    orders: function (s) { return { ok: true, orders: s.orders.slice().reverse(), people: s.people || {} }; },
+
+    // Человек и его открытые брони: для страницы одобрения
+    person: function (s, a) {
+      var p = (s.people || {})[a.id], m = index(s); if (!p) return err('Человек не найден');
+      return { ok: true, person: p, orders: activeOf(s, a.id).map(function (o) {
+        return { id: o.id, d: o.d, name: o.name, cm: o.cm, items: o.items.filter(function (it) { return it.st === 'активна'; }).map(function (it) { return { t: fullName(m[it.c] || { n: it.c }), q: it.q }; }) };
+      }) };
+    },
+
+    // yes = true: одобрить или разблокировать; иначе заблокировать и отменить открытые брони
+    approve: function (s, a, now) {
+      var p = (s.people || {})[a.id]; if (!p) return err('Человек не найден');
+      p.st = a.yes === true ? YES : NO; s._pDirty = true;
+      if (p.st === NO) activeOf(s, a.id).forEach(function (o) { cancel(s, o, now); });
+      return { ok: true, st: p.st };
+    },
 
     stock: function (s) {
       var r = reserved(s);
@@ -183,7 +216,7 @@ var KL = (function () {
         });
         unitsMark(s, a.units, function (v) { return findByScan(s.products, m, v); }, 'Выдача', o.id, w, now);
       }
-      if (to === 'Отменена') o.items.forEach(function (it) { if (it.st === 'активна') { it.st = 'отменена'; log(s, now, it.c, '', 'Отмена брони', it.q, o.id); } });
+      if (to === 'Отменена') cancel(s, o, now);
       if (a.cm != null) o.cm = String(a.cm).slice(0, 200);
       o.st = to;
       return { ok: true };
@@ -257,8 +290,8 @@ var KL = (function () {
     }
   };
 
-  var ADMIN = ['orders', 'stock', 'journal', 'setStatus', 'setQty', 'inventory', 'receive', 'move', 'writeoff', 'linkCode'];
-  var WRITE = ['reserve', 'setStatus', 'setQty', 'inventory', 'receive', 'move', 'writeoff', 'linkCode'];
+  var ADMIN = ['orders', 'person', 'approve', 'stock', 'journal', 'setStatus', 'setQty', 'inventory', 'receive', 'move', 'writeoff', 'linkCode'];
+  var WRITE = ['reserve', 'approve', 'setStatus', 'setQty', 'inventory', 'receive', 'move', 'writeoff', 'linkCode'];
 
   function run(s, a, now) {
     var f = a && Object.prototype.hasOwnProperty.call(A, a.action) && A[a.action];
