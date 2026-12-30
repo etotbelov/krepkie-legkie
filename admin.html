@@ -257,11 +257,56 @@ function loadDraft(m) { try { D = JSON.parse(KLAPI.store(dKey(m)) || 'null'); } 
 const saveDraft = () => KLAPI.store(dKey(mode), JSON.stringify(D));
 function addCode(v, q) {
   v = String(v).trim(); if (!v) return null; q = q == null ? 1 : q;
-  const p = find(v);
+  const p = find(v), unit = KL.unitOf(v);
+  if (!p && unit) { if (D.unknown[unit]) return { dup: true }; D.unknown[unit] = 1; return null; }
   if (!p) { D.unknown[v] = (D.unknown[v] || 0) + q; return null; }
-  if (isUnit(v, p)) { D.units = D.units || []; if (D.units.includes(v)) { return { dup: true }; } D.units.push(v); }
+  if (unit && v !== p.b) { D.units = D.units || []; if (D.units.includes(unit)) return { dup: p }; D.units.push(unit); q = 1; }
   if (!(p.c in D.counts)) D.order.unshift(p.c);
   D.counts[p.c] = (D.counts[p.c] || 0) + q; return p;
+}
+// Строка списка: «код», «код;количество». В полном коде пачки могут быть свои «;» и «,», поэтому его не режем.
+function parseLine(l) {
+  l = l.trim();
+  if (KL.unitOf(l.split(/[\t ]/)[0])) { const x = l.length !== 29 && l.match(/^(\S+?)[;\t ]+\d{1,3}$/); return [x ? x[1] : l, 1]; }
+  const [c, q] = l.split(/[;\t ,]+/); return [c, q ? Math.max(0, parseInt(q, 10) || 0) : 1];
+}
+const unitsOf = c => (D.units || []).filter(u => find(u)?.c === c);
+
+/* История инвентаризаций: полный список с кодами пачек хранится в этом браузере, последние 30 */
+const HK = 'kl-inv-history';
+function invHistory() { try { return JSON.parse(KLAPI.store(HK) || '[]') || []; } catch (e) { return []; } }
+function invRecord() {
+  const k = D.wh === 'Дом' ? 'dom' : 'off', z = n => String(n).padStart(2, '0'), t = new Date();
+  const row = (p, q, scan) => ({ c: p.c, n: KL.fullName(p), was: p[k], q, scan, u: scan ? unitsOf(p.c) : [] });
+  return { id: Date.now(), d: `${t.getFullYear()}-${z(t.getMonth() + 1)}-${z(t.getDate())} ${z(t.getHours())}:${z(t.getMinutes())}`, wh: D.wh, full: !!D.full,
+    rows: D.order.map(c => idx[c]).filter(Boolean).map(p => row(p, D.counts[p.c], true))
+      .concat(D.full ? S.products.filter(p => !(p.c in D.counts) && p[k] !== 0).map(p => row(p, 0, false)) : []),
+    unknown: { ...D.unknown } };
+}
+function saveInv(rec) { // true, если запись действительно легла в хранилище
+  const txt = JSON.stringify([rec, ...invHistory()].slice(0, 30)); KLAPI.store(HK, txt); return KLAPI.store(HK) === txt;
+}
+function downloadInv(r) {
+  const q = v => '"' + String(v).replace(/"/g, '""') + '"', t = v => q('="' + String(v).replace(/"/g, '""') + '"'); // ="…": Excel не портит длинные коды и нули
+  const lines = [['Код товара', 'Название', 'Было', 'Факт', 'Разница', 'Полный код пачки', 'Отсканировано'].map(q).join(';')];
+  r.rows.forEach(x => (x.u.length ? x.u : ['']).forEach((u, i) => lines.push([t(x.c), q(x.n), ...(i ? ['', '', ''] : [x.was, x.q, x.q - x.was]), u ? t(u) : '', q(x.scan ? 'да' : 'нет, обнулено')].join(';'))));
+  Object.keys(r.unknown || {}).forEach(v => lines.push([t(v), q('Не найден в базе'), '', r.unknown[v], '', '', q('да')].join(';')));
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+  a.download = `Инвентаризация ${r.wh} ${r.d.replace(':', '-')}.csv`; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+function resumeInv(r) {
+  const go = () => {
+    const rows = r.rows.filter(x => x.scan);
+    D = { wh: r.wh, to: WH[1], full: r.full, counts: {}, order: rows.map(x => x.c), unknown: { ...r.unknown }, units: rows.flatMap(x => x.u) };
+    rows.forEach(x => D.counts[x.c] = x.q); saveDraft(); viewScan('inventory');
+  };
+  ask(`<h2>Продолжить список от ${E(r.d)}?</h2><p>Он откроется со всеми кодами, повторный скан той же пачки не засчитается.${D.order.length ? ' Текущий неприменённый список заменится.' : ''}</p><p>Если с тех пор что-то выдали или списали, поправь количество перед применением.</p>`, go, 'Продолжить');
+}
+function drawHistory() {
+  const h = invHistory();
+  $('hist').innerHTML = h.length ? `<h3 style="margin:22px 0 8px">Прошлые инвентаризации</h3>${h.map(r => { const s = r.rows.filter(x => x.scan);
+    return `<div style="margin:0 0 12px"><b>${E(r.d)}</b> · ${E(r.wh)}${r.full ? ' · полная' : ''}<div class="note">${s.length} поз., ${s.reduce((a, x) => a + x.q, 0)} шт, полных кодов: ${s.reduce((a, x) => a + x.u.length, 0)}</div>
+      <div class="row" style="margin:4px 0 0"><button class="btn" type="button" data-hget="${r.id}">Скачать</button><button class="btn ghost" type="button" data-hres="${r.id}">Продолжить</button></div></div>`; }).join('')}<p class="note">Хранятся в этом браузере.</p>` : '';
 }
 function viewScan(m) {
   mode = m; loadDraft(m); const M = MODES[m];
@@ -275,22 +320,23 @@ function viewScan(m) {
     <div class="side"><h3 style="margin:0 0 8px">Вставить список</h3><p class="note">Каждый код с новой строки. Можно «код;количество» или «код количество».</p>
       <textarea id="paste" placeholder="4600000000001&#10;4600000000002;3"></textarea><div class="row" style="margin:8px 0 0"><button class="btn" type="button" id="pasteGo">Добавить</button></div>
       <div id="sum" style="margin-top:14px"></div>
-      <div class="row" style="margin-top:14px"><button class="btn pri" type="button" id="apply">${M.btn}</button><button class="btn ghost" type="button" id="clear">Очистить</button></div></div></div>`;
+      <div class="row" style="margin-top:14px"><button class="btn pri" type="button" id="apply">${M.btn}</button><button class="btn ghost" type="button" id="clear">Очистить</button></div><div id="hist"></div></div></div>`;
   $('wh').onchange = e => { D.wh = e.target.value; saveDraft(); drawScan(); };
   if ($('to')) $('to').onchange = e => { D.to = e.target.value; saveDraft(); };
   if ($('full')) $('full').onchange = e => { D.full = e.target.checked; saveDraft(); drawScan(); };
   $('sc').addEventListener('keydown', e => { if (e.key !== 'Enter') return; e.preventDefault(); const v = e.target.value; e.target.value = ''; const p = addCode(v);
-    $('last').innerHTML = p?.dup ? '<span class="neg">Этот экземпляр уже отсканирован</span>' : p ? `<span class="pos">+1 ${E(p.br + ' ' + p.t)} → ${D.counts[p.c]}</span>` : v.trim() ? `<span class="neg">Код ${E(v)} не найден</span>` : ''; saveDraft(); drawScan(); });
-  $('pasteGo').onclick = () => { $('paste').value.split(/\r?\n/).forEach(l => { const [c, q] = l.trim().split(/[;\t ,]+/); if (c) addCode(c, q ? Math.max(0, parseInt(q, 10) || 0) : 1); }); $('paste').value = ''; saveDraft(); drawScan(); };
+    $('last').innerHTML = p?.dup ? `<span class="neg">Эта пачка уже отсканирована${p.dup.c ? ': ' + E(p.dup.br + ' ' + p.dup.t) : ''}. Не засчитана</span>` : p ? `<span class="pos">+1 ${E(p.br + ' ' + p.t)} → ${D.counts[p.c]}</span>` : v.trim() ? `<span class="neg">Код ${E(v)} не найден</span>` : ''; saveDraft(); drawScan(); });
+  $('pasteGo').onclick = () => { let dup = 0; $('paste').value.split(/\r?\n/).forEach(l => { const [c, q] = parseLine(l); if (c && addCode(c, q)?.dup) dup++; }); $('paste').value = ''; if (dup) toast(`Повторных пачек не засчитано: ${dup}`); saveDraft(); drawScan(); };
   $('clear').onclick = () => ask('<h2>Очистить список?</h2><p>Отсканированное пропадёт.</p>', () => { KLAPI.store(dKey(m), null); viewScan(m); }, 'Очистить');
   $('apply').onclick = applyScan;
-  drawScan(); $('sc').focus();
+  drawScan(); if (m === 'inventory') drawHistory(); $('sc').focus();
 }
 function drawScan() {
   const k = D.wh === 'Дом' ? 'dom' : 'off', inv = mode === 'inventory';
-  const rows = D.order.map(c => idx[c]).filter(Boolean);
+  const rows = D.order.map(c => idx[c]).filter(Boolean), nu = {};
+  (D.units || []).forEach(u => { const c = find(u)?.c; if (c) nu[c] = (nu[c] || 0) + 1; });
   $('tbl').innerHTML = rows.length ? `<div class="scroll"><table><thead><tr><th>Товар</th>${inv ? '<th class="n">По учёту</th>' : ''}<th class="n">${inv ? 'Факт' : 'Кол-во'}</th>${inv ? '<th class="n">Разница</th>' : ''}<th></th></tr></thead><tbody>
-    ${rows.map(p => { const q = D.counts[p.c], d = q - p[k]; return `<tr><td>${E(p.br + ' ' + p.t)} <span class="code">${E(p.c)}</span></td>${inv ? `<td class="n">${p[k]}</td>` : ''}
+    ${rows.map(p => { const q = D.counts[p.c], d = q - p[k]; return `<tr><td>${E(p.br + ' ' + p.t)} <span class="code">${E(p.c)}</span>${nu[p.c] ? `<div class="note">полных кодов: ${nu[p.c]}</div>` : ''}</td>${inv ? `<td class="n">${p[k]}</td>` : ''}
       <td class="n"><input class="qty" type="number" min="0" value="${q}" data-sq="${E(p.c)}" aria-label="Количество"></td>${inv ? `<td class="n ${d < 0 ? 'neg' : d > 0 ? 'pos' : ''}">${d > 0 ? '+' : ''}${d}</td>` : ''}
       <td><button class="x" type="button" data-rm="${E(p.c)}" aria-label="Убрать">×</button></td></tr>`; }).join('')}</tbody></table></div>` : '<p class="note">Пока ничего не отсканировано.</p>';
   const n = rows.reduce((a, p) => a + D.counts[p.c], 0), unk = Object.keys(D.unknown);
@@ -322,9 +368,11 @@ function linkDialog(v, done) {
 function applyScan() {
   const codes = Object.keys(D.counts); if (!codes.length && !(mode === 'inventory' && D.full)) { toast('Список пуст'); return; }
   const counts = {}; codes.forEach(c => counts[c] = D.counts[c]);
-  const txt = mode === 'inventory' ? `Остатки склада «${D.wh}» станут равны факту${D.full ? ', не отсканированное обнулится' : ''}.` : mode === 'receive' ? `Товар добавится на склад «${D.wh}».` : mode === 'writeoff' ? `Товар спишется со склада «${D.wh}».` : `Товар перейдёт со склада «${D.wh}» на «${D.to}».`;
+  const txt = mode === 'inventory' ? D.full ? `Остатки склада «${D.wh}» станут равны факту. Всё, что не отсканировано, обнулится.` : `На складе «${D.wh}» изменятся только отсканированные товары (${codes.length} поз.). Остальные останутся как были. Чтобы их обнулить, поставь галочку «Полная».` : mode === 'receive' ? `Товар добавится на склад «${D.wh}».` : mode === 'writeoff' ? `Товар спишется со склада «${D.wh}».` : `Товар перейдёт со склада «${D.wh}» на «${D.to}».`;
   ask(`<h2>${MODES[mode].btn}?</h2><p>${txt}</p>`, async () => {
-    const r = mode === 'move' ? await api('move', { from: D.wh, to: D.to, counts }) : await api(mode, { wh: D.wh, counts, full: D.full, units: mode === 'inventory' ? undefined : (D.units || []) });
+    const rec = mode === 'inventory' ? invRecord() : null;
+    const r = mode === 'move' ? await api('move', { from: D.wh, to: D.to, counts }) : await api(mode, { wh: D.wh, counts, full: D.full, units: D.units || [] });
+    if (r.ok && rec) { const kept = saveInv(rec); downloadInv(rec); KLAPI.store(dKey(mode), null); await refresh(['stock']); toast(kept ? 'Готово, полный список сохранён и скачан' : 'Готово. В браузере нет места, список только в скачанном файле'); viewScan(mode); return; }
     if (r.ok) { KLAPI.store(dKey(mode), null); await refresh(['stock']); toast('Готово, записано в журнал'); viewScan(mode); }
   }, 'Применить');
 }
@@ -366,7 +414,8 @@ document.addEventListener('click', e => {
   else if (b.dataset.link) linkDialog(b.dataset.link, () => { const u = D.unknown; D.unknown = {}; Object.keys(u).forEach(v => addCode(v, u[v])); saveDraft(); drawScan(); });
   else if (b.dataset.unk) { delete D.unknown[b.dataset.unk]; saveDraft(); drawScan(); }
   else if (b.dataset.plink) { const v = b.dataset.plink; linkDialog(v, () => { drawer(); onPick(v); }); }
-  else if (b.dataset.rm) { delete D.counts[b.dataset.rm]; D.order = D.order.filter(c => c !== b.dataset.rm); saveDraft(); drawScan(); }
+  else if (b.dataset.hget || b.dataset.hres) { const r = invHistory().find(x => String(x.id) === (b.dataset.hget || b.dataset.hres)); if (r) (b.dataset.hget ? downloadInv : resumeInv)(r); }
+  else if (b.dataset.rm) { const us = unitsOf(b.dataset.rm); D.units = (D.units || []).filter(u => !us.includes(u)); delete D.counts[b.dataset.rm]; D.order = D.order.filter(c => c !== b.dataset.rm); saveDraft(); drawScan(); }
   else if (b.id === 'reset') ask('<h2>Сбросить демо?</h2><p>Вернутся исходные остатки и примеры броней.</p>', () => { KLAPI.resetDemo(); route(); }, 'Сбросить');
   else if (b.id === 'logout') { KLAPI.setKey(''); login(); }
 });

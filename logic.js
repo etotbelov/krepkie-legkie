@@ -237,15 +237,19 @@ var KL = (function () {
     },
 
     // Инвентаризация склада. full=true: всё, что не отсканировали, обнуляется.
+    // s.invs: полный список факта, включая совпавшее с учётом, вместе с кодами пачек (в журнал идут только расхождения).
     inventory: function (s, a, now) {
-      var k = whKey(a.wh), rs = resolve(s, a.counts), n = 0;
+      var k = whKey(a.wh), rs = resolve(s, a.counts), n = 0, byC = {}, rows = [];
+      (a.units || []).forEach(function (v) { v = unitOf(v); var p = v && findByScan(s.products, rs.idx, v); if (p) { var l = byC[p.c] = byC[p.c] || []; if (l.indexOf(v) < 0) l.push(v); } });
       s.products.forEach(function (p) {
         var has = Object.prototype.hasOwnProperty.call(rs.map, p.c);
         if (!has && !a.full) return;
         var fact = has ? rs.map[p.c] : 0, diff = fact - p[k];
+        if (has || diff) rows.push({ c: p.c, was: p[k], q: fact, scan: has, u: byC[p.c] || [] });
         if (diff) { log(s, now, p.c, a.wh, 'Инвентаризация', diff, '', 'было ' + p[k] + ', стало ' + fact); p[k] = fact; n++; }
       });
-      return { ok: true, changed: n, unknown: rs.unknown };
+      (s.invs = s.invs || []).push({ d: now, wh: a.wh, full: !!a.full, rows: rows });
+      return { ok: true, changed: n, saved: rows.length, unknown: rs.unknown };
     },
 
     receive: function (s, a, now) {
