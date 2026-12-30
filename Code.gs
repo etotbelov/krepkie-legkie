@@ -237,15 +237,19 @@ var KL = (function () {
     },
 
     // Инвентаризация склада. full=true: всё, что не отсканировали, обнуляется.
+    // s.invs: полный список факта, включая совпавшее с учётом, вместе с кодами пачек (в журнал идут только расхождения).
     inventory: function (s, a, now) {
-      var k = whKey(a.wh), rs = resolve(s, a.counts), n = 0;
+      var k = whKey(a.wh), rs = resolve(s, a.counts), n = 0, byC = {}, rows = [];
+      (a.units || []).forEach(function (v) { v = unitOf(v); var p = v && findByScan(s.products, rs.idx, v); if (p) { var l = byC[p.c] = byC[p.c] || []; if (l.indexOf(v) < 0) l.push(v); } });
       s.products.forEach(function (p) {
         var has = Object.prototype.hasOwnProperty.call(rs.map, p.c);
         if (!has && !a.full) return;
         var fact = has ? rs.map[p.c] : 0, diff = fact - p[k];
+        if (has || diff) rows.push({ c: p.c, was: p[k], q: fact, scan: has, u: byC[p.c] || [] });
         if (diff) { log(s, now, p.c, a.wh, 'Инвентаризация', diff, '', 'было ' + p[k] + ', стало ' + fact); p[k] = fact; n++; }
       });
-      return { ok: true, changed: n, unknown: rs.unknown };
+      (s.invs = s.invs || []).push({ d: now, wh: a.wh, full: !!a.full, rows: rows });
+      return { ok: true, changed: n, saved: rows.length, unknown: rs.unknown };
     },
 
     receive: function (s, a, now) {
@@ -307,12 +311,14 @@ var KL = (function () {
 // BOT_TOKEN = токен бота (без него брони не принимаются), OWNER_CHAT_ID = ваш id в Telegram (уведомления и одобрение новых людей).
 // Развернуть → Новое развертывание → Веб-приложение, «Выполнять как: я», «Доступ: все».
 
-var SH = { products: 'Товары', stock: 'Остатки', orders: 'Брони', items: 'Позиции', journal: 'Журнал', mixes: 'Миксы', units: 'Экземпляры', people: 'Люди' };
+var SH = { products: 'Товары', stock: 'Остатки', orders: 'Брони', items: 'Позиции', journal: 'Журнал', mixes: 'Миксы', units: 'Экземпляры', people: 'Люди', invs: 'Инвентаризации' };
 var SITE = 'https://etotbelov.github.io/krepkie-legkie/';
 // Лист «Люди»: кто бронировал через Telegram. Статус можно править руками: ждёт, одобрен, заблокирован.
 var PEOPLE_HEAD = ['Telegram id', 'Имя', 'Ник', 'Статус', 'Первая бронь'];
 // Лист «Экземпляры»: длинные коды пачек (DataMatrix), которые ушли со склада. Защищает от двойного списания одной пачки.
 var UNIT_HEAD = ['Код пачки (DataMatrix)', 'Код товара', 'EAN', 'Операция', '№ брони', 'Дата', 'Склад'];
+// Лист «Инвентаризации»: полный список каждой инвентаризации, новые дописываются вниз.
+var INV_HEAD = ['Дата', 'Склад', 'Код товара', 'Название', 'Было', 'Факт', 'Разница', 'Полные коды пачек', 'Отсканировано'];
 
 function num_(v) { var n = parseFloat(String(v).replace(/\s/g, '').replace(',', '.')); return isFinite(n) ? n : 0; }
 function sheet_(name) { var s = SpreadsheetApp.getActive().getSheetByName(name); if (!s) throw new Error('Нет листа ' + name); return s; }
@@ -410,6 +416,14 @@ function save_(s) {
   if (s._uDirty) {
     ensure_(SH.units, UNIT_HEAD);
     write_(SH.units, Object.keys(s.units).map(function (v) { var u = s.units[v]; return [v, u.c, KL.gtinOf(v), u.t, u.id, u.d, u.wh]; }), 7, [1, 2, 3, 6]);
+  }
+  var inv = [];
+  (s.invs || []).forEach(function (x) { x.rows.forEach(function (r) { inv.push([x.d, x.wh, r.c, KL.fullName(px[r.c] || { n: r.c }), r.was, r.q, r.q - r.was, r.u.join('\n'), r.scan ? 'да' : 'нет, обнулено']); }); });
+  if (inv.length) {
+    ensure_(SH.invs, INV_HEAD);
+    var vs = sheet_(SH.invs), at = vs.getLastRow() + 1;
+    [1, 3, 8].forEach(function (c) { vs.getRange(at, c, inv.length, 1).setNumberFormat('@'); });
+    vs.getRange(at, 1, inv.length, 9).setValues(safeRows_(inv));
   }
   var add = s.journal.slice(s._j0).map(function (j) { return [j.d, j.c, j.wh, j.t, j.q, j.id, j.cm]; });
   if (add.length) {
