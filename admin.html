@@ -8,6 +8,8 @@
 <meta name="theme-color" content="#2b1838">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://script.google.com" crossorigin>
+<link rel="preconnect" href="https://script.googleusercontent.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Unbounded:wght@600;700&family=Manrope:wght@400;600;700&display=swap">
 <style>
 /* VOICE work, спокойный складской инструмент для ПК
@@ -117,7 +119,8 @@ let S = { products: [], orders: [], journal: [], people: {} }, idx = {}, open = 
 // Отсканированное при сборке хранится в браузере, чтобы пережить перезагрузку до выдачи
 try { ({ picked = {}, pickedU = {} } = JSON.parse(KLAPI.store('kl-picked') || '{}')); } catch (e) {}
 const savePicked = () => KLAPI.store('kl-picked', JSON.stringify({ picked, pickedU }));
-const find = v => KL.findByScan(S.products, idx, v);
+let found = new Map();
+const find = v => { if (!found.has(v)) found.set(v, KL.findByScan(S.products, idx, v)); return found.get(v); };
 // Длинный код (DataMatrix) = конкретная пачка, короткий (EAN, код товара, внешний код МС) = тип товара
 const isUnit = (v, p) => !!KL.unitOf(v) && v !== p.c && v !== p.b;
 
@@ -128,22 +131,111 @@ function ask(html, onOk, okText) {
   $('mNo').onclick = () => $('modal').classList.remove('on');
   $('mOk').onclick = () => { $('modal').classList.remove('on'); onOk(); };
 }
-async function api(action, data) {
+async function api(action, data, quiet) {
   const r = await KLAPI.call(action, data);
-  if (!r.ok && r.auth) { KLAPI.setKey(''); login(); }
-  else if (!r.ok) toast(r.error || 'Ошибка');
+  if (!r.ok && r.auth) { KLAPI.setKey(''); forget(); toast(r.error || 'Неверный пароль'); login(); }
+  else if (!r.ok && !quiet) toast(r.error || 'Ошибка');
   return r;
 }
-async function refresh(what) {
-  const need = what || ['stock', 'orders'];
-  for (const w of need) {
-    const r = await api(w); if (!r.ok) return false;
-    if (w === 'stock') { S.products = r.products; idx = {}; S.products.forEach(p => { idx[p.c] = p; }); S.products.forEach(p => { if (p.b && !idx[p.b]) idx[p.b] = p; }); }
-    if (w === 'orders') { S.orders = r.orders; S.people = r.people || {}; }
-    if (w === 'journal') S.journal = r.journal;
-  }
-  return true;
+
+/* ---------- Данные: сервер отвечает по несколько секунд, поэтому страница его не ждёт ----------
+   base = последнее, что подтвердил сервер (копия лежит в браузере, с неё начинается показ).
+   pend = записи в пути, уходят строго по очереди. S = base + видимые записи в пути: это и показываем.
+   Сервер отказал: запись исчезает из pend, и S сам возвращается к base. */
+const CK = 'kl-admin-cache';
+let base = { products: [], orders: [], people: {} }, got = {}, pend = [], ver = 0, chain = Promise.resolve(), syncing = 0, offline = false, fresh = false;
+const inflight = {};
+function forget() { base = { products: [], orders: [], people: {} }; got = {}; KLAPI.store(CK, null); rebuild(); }
+const keep = () => { if (!KLAPI.demo && got.stock && got.orders) KLAPI.store(CK, JSON.stringify(base)); };
+function status() { const el = $('sync'); if (el) el.textContent = pend.length ? 'Сохраняю…' : syncing ? 'Обновляю…' : offline ? 'Не удалось обновить' : ''; }
+function apply(b, op) {
+  const d = new Date(), z = n => String(n).padStart(2, '0');
+  const s = { products: b.products, orders: b.orders.slice().reverse(), people: b.people, journal: [], units: {}, seq: b.seq };
+  if (!KL.run(s, op, `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`).ok) return;
+  if (got.orders) b.products = KL.run(s, { action: 'stock' }).products; // пересчитать «В брони»
+  b.orders = s.orders.reverse();
 }
+function rebuild() {
+  let b = base;
+  if (pend.some(x => x.show)) { b = JSON.parse(JSON.stringify(base)); pend.forEach(x => { if (x.show) apply(b, x.op); }); }
+  S.products = b.products; S.orders = b.orders; S.people = b.people;
+  idx = {}; S.products.forEach(p => { idx[p.c] = p; }); S.products.forEach(p => { if (p.b && !idx[p.b]) idx[p.b] = p; });
+  found = new Map();
+}
+function refresh(what) {
+  const need = what || ['stock', 'orders'], k = need.join();
+  return inflight[k] || (inflight[k] = load(need).finally(() => { delete inflight[k]; }));
+}
+async function load(need) {
+  for (;;) {
+    while (pend.length) await chain;
+    const v = ver; syncing++; status();
+    const rs = await Promise.all(need.map(w => api(w)));
+    syncing--; offline = rs.some(r => !r.ok); status();
+    if (offline) return false;
+    if (v !== ver) continue; // пока читали, что-то записали: ответ мог устареть
+    need.forEach((w, i) => { const r = rs[i]; got[w] = true;
+      if (w === 'stock') base.products = r.products;
+      if (w === 'orders') { base.orders = r.orders; base.people = r.people || {}; }
+      if (w === 'journal') S.journal = r.journal; });
+    if (need.includes('stock')) fresh = true;
+    keep(); rebuild(); return true;
+  }
+}
+// show: показать изменение сразу, не дожидаясь сервера
+function write(action, data, { show = false, quiet = false } = {}) {
+  const x = { op: { ...data, action }, show };
+  pend.push(x); ver++; status();
+  if (show) { rebuild(); paint(); }
+  const p = chain.then(() => api(action, data, quiet)).then(r => {
+    pend.splice(pend.indexOf(x), 1); ver++;
+    if (r.ok) { if (action === 'reserve') base.seq = r.id - 1; apply(base, x.op); keep(); }
+    if (!r.ok) sig = ''; // вернуть на экран прежние значения
+    rebuild(); status(); paint();
+    if (!pend.length && !r.auth) refresh().then(ok => { if (ok) paint(); });
+    return r;
+  });
+  chain = p.catch(() => {});
+  return p;
+}
+window.addEventListener('beforeunload', e => { if (pend.length) e.preventDefault(); });
+
+/* Перерисовка после обновления данных: не сбивает ввод, поиск, прокрутку, нажатие и перетаскивание */
+let shown = '', sig = '', ptr = false, drag = false, later = false;
+const tab = () => { const h = location.hash.slice(1); return h === 'stock' || h === 'journal' || MODES[h] ? h : 'orders'; };
+function paint() {
+  const h = tab();
+  if ($('lf') || (h === 'journal' ? !got.journal || !got.stock : !got.stock || (h === 'orders' && !got.orders))) return;
+  if (ptr || drag) { later = true; return; }
+  const ns = JSON.stringify([S.products, S.orders, S.people, h === 'journal' && S.journal]);
+  if (shown === h && ns === sig) return;
+  const same = shown === h; shown = h; sig = ns;
+  const a = document.activeElement, val = id => $(id)?.value, sel = a?.dataset?.q != null ? 'q' : a?.dataset?.sq != null ? 'sq' : '';
+  const caret = a && a.id && 'selectionStart' in a ? [a.selectionStart, a.selectionEnd] : null, typed = a?.value;
+  const editing = same && sel && a.value !== a.defaultValue;
+  const top = same ? document.querySelector('main .scroll')?.scrollTop : 0;
+  if (h === 'orders') {
+    viewOrders();
+    if (open && !editing && $('drawer').classList.contains('on')) { const pv = val('pick'), msg = $('pickMsg')?.innerHTML; drawer(); if ($('pick') && msg != null) { $('pick').value = pv; $('pickMsg').innerHTML = msg; } }
+  } else if (h === 'stock') {
+    const q = val('sq'), f = val('sf'); viewStock(); if (same) { $('sq').value = q; $('sf').value = f; $('sq').oninput(); }
+  } else if (h === 'journal') {
+    const t = val('jt'); viewJournal(); if (same && t) { $('jt').value = t; $('jt').onchange(); }
+  } else if (!same) viewScan(h);
+  else if (!editing) drawScan();
+  if (!same) return;
+  const sc = document.querySelector('main .scroll'); if (sc && top) sc.scrollTop = top;
+  const f = a?.isConnected ? a : sel ? document.querySelector(`[data-${sel}="${CSS.escape(a.dataset[sel])}"]`) : a?.id ? $(a.id) : null;
+  if (f && f !== document.body && f !== document.activeElement) {
+    f.focus({ preventScroll: true });
+    if (caret && f.value === typed) try { f.setSelectionRange(...caret); } catch (e) {}
+  }
+}
+const settle = () => setTimeout(() => { if (later && !ptr && !drag) { later = false; paint(); } }, 0);
+document.addEventListener('pointerdown', () => { ptr = true; }, true);
+['pointerup', 'pointercancel', 'blur'].forEach(t => window.addEventListener(t, e => { if (t === 'blur' && e.target !== window) return; ptr = false; settle(); }, true));
+document.addEventListener('dragend', () => { drag = false; settle(); });
+
 const who = o => (o.tg && S.people[o.tg]) || null, waits = o => who(o)?.st === 'ждёт' && (o.st === 'Новая' || o.st === 'Собрана');
 const pName = c => { const p = idx[c]; return p ? KL.fullName(p) : c; };
 const orderSum = o => o.items.filter(i => i.st !== 'отменена').reduce((a, i) => a + i.q * (idx[i.c]?.p || 0), 0);
@@ -196,13 +288,13 @@ function personBox(o) {
 }
 function decide(id, yes) {
   const p = S.people[id]; if (!p) return;
-  const go = async () => { const r = await api('approve', { id, yes }); if (r.ok) { await refresh(); viewOrders(); drawer(); toast(`${p.n}: ${r.st}`); } };
+  const go = async () => { const r = await write('approve', { id, yes }, { show: true }); if (r.ok) toast(`${p.n}: ${r.st}`); };
   if (yes) go();
   else ask(`<h2>Заблокировать: ${E(p.n)}?</h2><p>Открытые брони отменятся, пачки вернутся в доступные. Бронировать этот человек больше не сможет.</p>`, go, 'Заблокировать');
 }
 async function setStatus(id, to, wh) {
   const o = S.orders.find(x => String(x.id) === String(id)); if (!o) return;
-  const go = async () => { const r = await api('setStatus', { id, status: to, wh, units: to === 'Передана' ? (pickedU[id] || []) : undefined }); if (r.ok) { if (to === 'Передана' || to === 'Отменена') { delete picked[id]; delete pickedU[id]; savePicked(); } toast(`№ ${id}: ${to}`); await refresh(); viewOrders(); drawer(); } };
+  const go = async () => { if (String(open) === String(id)) $('drawer').classList.add('on'); const r = await write('setStatus', { id, status: to, wh, units: to === 'Передана' ? (pickedU[id] || []) : undefined }, { show: true }); if (r.ok) { if (to === 'Передана' || to === 'Отменена') { delete picked[id]; delete pickedU[id]; savePicked(); } toast(`№ ${id}: ${to}`); } };
   if (to === 'Передана') ask(`<h2>Списать бронь № ${id}?</h2><p>${orderN(o)} шт на ${rub(orderSum(o))} спишутся со склада «${E(wh)}». Если там не хватит, остаток возьмётся с другого склада.</p>`, go, 'Списать');
   else if (to === 'Отменена') ask(`<h2>Отменить бронь № ${id}?</h2><p>Товары вернутся в доступные.</p>`, go, 'Отменить бронь');
   else go();
@@ -224,15 +316,18 @@ function onPick(v) {
 
 const freeOf = p => p.dom + p.off - (p.res || 0);
 // Добавить в бронь 1 шт. Старая версия Code.gs этого не умеет: тогда создаём рядом отдельную бронь на то же имя.
+let noAdd = false; // старый Code.gs: второй раз не спрашиваем, сразу отдельная бронь
 async function addToOrder(id, c) {
   const o = S.orders.find(x => String(x.id) === String(id)); if (!o) return false;
-  let r = await KLAPI.call('setQty', { id, c, q: 1, add: true }), msg = 'Добавлено: ' + pName(c);
-  if (!r.ok && r.error === 'Позиция не найдена') {
-    r = await KLAPI.call('reserve', { name: o.name, cm: 'Добавка к брони № ' + id, items: [{ c, q: 1 }] });
-    if (r.ok) { id = r.id; msg = `Создана бронь № ${id}, добавка к № ${o.id}`; }
+  let r = noAdd ? null : await write('setQty', { id, c, q: 1, add: true }, { quiet: true }), msg = 'Добавлено: ' + pName(c), to = id;
+  if (!r || (!r.ok && r.error === 'Позиция не найдена')) {
+    noAdd = true;
+    r = await write('reserve', { name: o.name, cm: 'Добавка к брони № ' + id, items: [{ c, q: 1 }] }, { quiet: true });
+    if (r.ok) { to = r.id; msg = `Создана бронь № ${to}, добавка к № ${o.id}`; }
   }
-  if (!r.ok) { if (r.auth) { KLAPI.setKey(''); login(); } else toast(r.error || 'Ошибка'); await refresh(); return false; }
-  await refresh(); open = String(id); viewOrders(); drawer(); toast(msg);
+  if (!r.ok) { if (!r.auth) toast(r.error || 'Ошибка'); return false; }
+  if (String(open) === String(id) && tab() === 'orders') { open = String(to); drawer(); }
+  toast(msg);
   return true;
 }
 function addDialog() {
@@ -246,7 +341,8 @@ function addDialog() {
     $('lr').innerHTML = r.map(p => `<button class="btn ghost" type="button" data-pick="${E(p.c)}" style="display:block;width:100%;height:auto;min-height:40px;white-space:normal;text-align:left;margin:2px 0">${E(KL.fullName(p))} <span class="code">${E(p.c)}</span> · свободно ${freeOf(p)}</button>`).join('') || '<p class="note">Среди свободных ничего не найдено</p>'; };
   $('lq').oninput = draw; draw(); $('lq').focus();
   $('lr').onclick = async e => { const b = e.target.closest('[data-pick]'); if (!b || busy) return;
-    busy = true; if (await addToOrder(id, b.dataset.pick)) $('modal').classList.remove('on'); else draw(); busy = false; };
+    busy = true; b.disabled = true; b.append(' · добавляю…'); const done = await addToOrder(id, b.dataset.pick); busy = false;
+    if (!b.isConnected) return; if (done) $('modal').classList.remove('on'); else draw(); };
 }
 
 /* ---------- Остатки ---------- */
@@ -312,7 +408,9 @@ function invRecord() {
     unknown: { ...D.unknown } };
 }
 function saveInv(rec) { // true, если запись действительно легла в хранилище
-  const txt = JSON.stringify([rec, ...invHistory()].slice(0, 30)); KLAPI.store(HK, txt); return KLAPI.store(HK) === txt;
+  const txt = JSON.stringify([rec, ...invHistory()].slice(0, 30)); KLAPI.store(HK, txt);
+  if (KLAPI.store(HK) !== txt) { KLAPI.store(CK, null); KLAPI.store(HK, txt); } // список важнее копии данных
+  return KLAPI.store(HK) === txt;
 }
 function downloadInv(r) {
   const q = v => '"' + String(v).replace(/"/g, '""') + '"', t = v => q('="' + String(v).replace(/"/g, '""') + '"'); // ="…": Excel не портит длинные коды и нули
@@ -357,8 +455,10 @@ function viewScan(m) {
   $('pasteGo').onclick = () => { let dup = 0; $('paste').value.split(/\r?\n/).forEach(l => { const [c, q] = parseLine(l); if (c && addCode(c, q)?.dup) dup++; }); $('paste').value = ''; if (dup) toast(`Повторных пачек не засчитано: ${dup}`); saveDraft(); drawScan(); };
   $('clear').onclick = () => ask('<h2>Очистить список?</h2><p>Отсканированное пропадёт.</p>', () => { KLAPI.store(dKey(m), null); viewScan(m); }, 'Очистить');
   $('apply').onclick = applyScan;
-  drawScan(); if (m === 'inventory') drawHistory(); $('sc').focus();
+  drawScan(); if (m === 'inventory') drawHistory(); if (applying.has(m)) lockScan(); else $('sc').focus();
 }
+const applying = new Set();
+const lockScan = () => { ['sc', 'paste', 'pasteGo', 'apply', 'clear'].forEach(i => { $(i).disabled = true; }); $('apply').textContent = 'Записываю…'; };
 function drawScan() {
   const k = D.wh === 'Дом' ? 'dom' : 'off', inv = mode === 'inventory';
   const rows = D.order.map(c => idx[c]).filter(Boolean), nu = {};
@@ -380,7 +480,7 @@ function drawScan() {
 }
 // Привязка кода маркировки (EAN внутри) к товару
 function linkDialog(v, done) {
-  const g = KL.gtinOf(v);
+  const g = KL.gtinOf(v); let busy = false;
   $('modalBody').innerHTML = `<h2>Привязать код</h2><p class="note">EAN <b class="code">${E(g)}</b>. Выбери товар:</p>
     <input class="in" id="lq" type="search" placeholder="Название или код" style="width:100%"><div id="lr" class="scroll" style="max-height:50vh;margin-top:8px"></div>
     <div class="row" style="margin:12px 0 0;justify-content:flex-end"><button class="btn ghost" type="button" id="mNo">Отмена</button></div>`;
@@ -390,18 +490,30 @@ function linkDialog(v, done) {
     $('lr').innerHTML = r.map(p => `<button class="btn ghost" type="button" data-pick="${E(p.c)}" style="display:block;width:100%;text-align:left;margin:2px 0">${E(KL.fullName(p))} <span class="code">${E(p.c)}</span> · ${p.dom + p.off} шт</button>`).join('') || '<p class="note">Ничего не найдено</p>'; };
   $('lq').oninput = draw; draw(); $('lq').focus();
   $('lr').onclick = async e => { const b = e.target.closest('[data-pick]'); if (!b) return;
-    const r = await api('linkCode', { c: b.dataset.pick, code: v });
-    if (r.ok) { $('modal').classList.remove('on'); await refresh(['stock']); toast('Привязано: ' + pName(b.dataset.pick)); done(); } };
+    if (busy) return; busy = true; b.disabled = true;
+    const r = await write('linkCode', { c: b.dataset.pick, code: v }); busy = false; b.disabled = false;
+    if (r.ok) { $('modal').classList.remove('on'); toast('Привязано: ' + pName(b.dataset.pick)); done(); } };
 }
-function applyScan() {
-  const codes = Object.keys(D.counts); if (!codes.length && !(mode === 'inventory' && D.full)) { toast('Список пуст'); return; }
+async function applyScan() {
+  const m = mode; if (applying.has(m)) return;
+  const codes = Object.keys(D.counts); if (!codes.length && !(m === 'inventory' && D.full)) { toast('Список пуст'); return; }
+  if (m === 'inventory' && !fresh) { // «было» и список на обнуление должны быть по свежим остаткам
+    toast('Сверяю остатки…'); if (!await refresh(['stock'])) return;
+    paint(); if (tab() !== m || !$('apply')) return;
+  }
   const counts = {}; codes.forEach(c => counts[c] = D.counts[c]);
   const txt = mode === 'inventory' ? D.full ? `Остатки склада «${D.wh}» станут равны факту. Всё, что не отсканировано, обнулится.` : `На складе «${D.wh}» изменятся только отсканированные товары (${codes.length} поз.). Остальные останутся как были. Чтобы их обнулить, поставь галочку «Полная».` : mode === 'receive' ? `Товар добавится на склад «${D.wh}».` : mode === 'writeoff' ? `Товар спишется со склада «${D.wh}».` : `Товар перейдёт со склада «${D.wh}» на «${D.to}».`;
   ask(`<h2>${MODES[mode].btn}?</h2><p>${txt}</p>`, async () => {
-    const rec = mode === 'inventory' ? invRecord() : null;
-    const r = mode === 'move' ? await api('move', { from: D.wh, to: D.to, counts }) : await api(mode, { wh: D.wh, counts, full: D.full, units: D.units || [] });
-    if (r.ok && rec) { const kept = saveInv(rec); downloadInv(rec); KLAPI.store(dKey(mode), null); await refresh(['stock']); toast(kept ? 'Готово, полный список сохранён и скачан' : 'Готово. В браузере нет места, список только в скачанном файле'); viewScan(mode); return; }
-    if (r.ok) { KLAPI.store(dKey(mode), null); await refresh(['stock']); toast('Готово, записано в журнал'); viewScan(mode); }
+    if (applying.has(m)) return;
+    const rec = m === 'inventory' ? invRecord() : null, data = m === 'move' ? { from: D.wh, to: D.to, counts } : { wh: D.wh, counts, full: D.full, units: D.units || [] };
+    applying.add(m); lockScan();
+    const r = await write(m, data); applying.delete(m);
+    if (r.ok) {
+      let msg = 'Готово, записано в журнал';
+      if (rec) { msg = saveInv(rec) ? 'Готово, полный список сохранён и скачан' : 'Готово. В браузере нет места, список только в скачанном файле'; downloadInv(rec); }
+      KLAPI.store(dKey(m), null); toast(msg);
+    }
+    if (tab() === m && $('apply')) viewScan(m);
   }, 'Применить');
 }
 
@@ -418,17 +530,22 @@ function viewJournal() {
 
 /* ---------- Навигация ---------- */
 async function route() {
-  const h = location.hash.slice(1) || 'orders';
+  const h = tab(), need = h === 'orders' ? ['stock', 'orders'] : h === 'journal' ? ['stock', 'journal'] : ['stock'];
   document.querySelectorAll('nav a').forEach(a => a.setAttribute('aria-current', a.getAttribute('href') === '#' + h ? 'page' : 'false'));
-  if (h === 'orders') { await refresh(); viewOrders(); }
-  else if (h === 'stock') { await refresh(['stock']); viewStock(); }
-  else if (h === 'journal') { await refresh(['stock', 'journal']); viewJournal(); }
-  else if (MODES[h]) { await refresh(['stock']); viewScan(h); }
   if (h !== 'orders') { open = null; $('drawer').classList.remove('on'); }
+  if (need.every(w => got[w])) paint(); // сразу показать то, что есть, свежее придёт следом
+  else { shown = ''; $('main').innerHTML = '<p class="note">Загружаю…</p>'; }
+  fresh = false;
+  const ok = await refresh(need);
+  if (tab() !== h || $('lf')) return;
+  if (ok) paint();
+  else if (shown !== h) $('main').innerHTML = '<p class="note">Не удалось загрузить.</p><button class="btn" type="button" id="retry">Повторить</button>';
 }
 function login() {
+  if ($('lf')) return;
+  shown = ''; open = null; $('drawer').classList.remove('on'); $('modal').classList.remove('on');
   $('main').innerHTML = `<form class="login" id="lf"><h2>Вход в админку</h2><input class="in" id="pw" type="password" placeholder="Пароль (ADMIN_KEY)" autocomplete="current-password"><button class="btn pri" type="submit">Войти</button></form>`;
-  $('lf').onsubmit = e => { e.preventDefault(); KLAPI.setKey($('pw').value); route(); };
+  $('lf').onsubmit = e => { e.preventDefault(); KLAPI.setKey($('pw').value); $('main').innerHTML = ''; route(); };
 }
 
 document.addEventListener('click', e => {
@@ -437,35 +554,42 @@ document.addEventListener('click', e => {
   else if (b.id === 'dClose') { open = null; $('drawer').classList.remove('on'); }
   else if (b.dataset.person) decide(b.dataset.person, b.dataset.yes === '1');
   else if (b.dataset.to) setStatus(open, b.dataset.to, $('oWh')?.value);
-  else if (b.dataset.del) { const c = b.dataset.del; ask(`<h2>Убрать позицию?</h2><p>${E(pName(c))} уберётся из брони № ${E(open)} и вернётся в доступные.</p>`, async () => { const r = await api('setQty', { id: open, c, q: 0 }); await refresh(); viewOrders(); drawer(); if (r.ok) toast('Позиция убрана'); }, 'Убрать'); }
+  else if (b.dataset.del) { const c = b.dataset.del; ask(`<h2>Убрать позицию?</h2><p>${E(pName(c))} уберётся из брони № ${E(open)} и вернётся в доступные.</p>`, async () => { if ($('pickMsg')) $('pickMsg').textContent = ''; const r = await write('setQty', { id: open, c, q: 0 }, { show: true }); if (r.ok) toast('Позиция убрана'); }, 'Убрать'); }
   else if (b.dataset.all) { showAll[b.dataset.all] = true; viewOrders(); }
   else if (b.dataset.link) linkDialog(b.dataset.link, () => { const u = D.unknown; D.unknown = {}; Object.keys(u).forEach(v => addCode(v, u[v])); saveDraft(); drawScan(); });
   else if (b.dataset.unk) { delete D.unknown[b.dataset.unk]; saveDraft(); drawScan(); }
   else if (b.dataset.plink) { const v = b.dataset.plink; linkDialog(v, () => { drawer(); onPick(v); }); }
   else if (b.id === 'addItem') addDialog();
-  else if (b.dataset.padd) { const v = b.dataset.padd, p = find(v); b.disabled = true; if (p) addToOrder(open, p.c).then(ok => { if (ok) onPick(v); else b.disabled = false; }); }
+  else if (b.dataset.padd) { const v = b.dataset.padd, p = find(v), id = open; b.disabled = true; b.textContent = 'Добавляю…'; if (p) addToOrder(id, p.c).then(ok => { if (tab() === 'orders' && open && (ok || open === id)) onPick(v); }); }
   else if (b.dataset.hget || b.dataset.hres) { const r = invHistory().find(x => String(x.id) === (b.dataset.hget || b.dataset.hres)); if (r) (b.dataset.hget ? downloadInv : resumeInv)(r); }
   else if (b.dataset.rm) { const us = unitsOf(b.dataset.rm); D.units = (D.units || []).filter(u => !us.includes(u)); delete D.counts[b.dataset.rm]; D.order = D.order.filter(c => c !== b.dataset.rm); saveDraft(); drawScan(); }
-  else if (b.id === 'reset') ask('<h2>Сбросить демо?</h2><p>Вернутся исходные остатки и примеры броней.</p>', () => { KLAPI.resetDemo(); route(); }, 'Сбросить');
-  else if (b.id === 'logout') { KLAPI.setKey(''); login(); }
+  else if (b.id === 'reset') ask('<h2>Сбросить демо?</h2><p>Вернутся исходные остатки и примеры броней.</p>', () => { KLAPI.resetDemo(); forget(); route(); }, 'Сбросить');
+  else if (b.id === 'retry') route();
+  else if (b.id === 'logout' && pend.length) toast('Подожди, изменения ещё сохраняются');
+  else if (b.id === 'logout') { KLAPI.setKey(''); forget(); login(); location.reload(); }
 });
 document.addEventListener('change', async e => {
   const t = e.target;
-  if (t.dataset.q) { const r = await api('setQty', { id: open, c: t.dataset.q, q: +t.value }); await refresh(); viewOrders(); drawer(); if (r.ok) toast('Количество обновлено'); }
+  if (t.dataset.q) { t.defaultValue = t.value; if ($('pickMsg')) $('pickMsg').textContent = '';
+    const r = await write('setQty', { id: open, c: t.dataset.q, q: +t.value }, { show: true }); if (r.ok) toast('Количество обновлено'); }
   if (t.dataset.sq) { const q = Math.max(0, parseInt(t.value, 10) || 0); D.counts[t.dataset.sq] = q; saveDraft(); drawScan(); }
 });
 document.addEventListener('keydown', e => {
   if (e.target.id === 'pick' && e.key === 'Enter') { e.preventDefault(); const v = e.target.value.trim(); e.target.value = ''; if (v) onPick(v); }
   if (e.key === 'Escape') { $('modal').classList.remove('on'); open = null; $('drawer').classList.remove('on'); }
 });
-document.addEventListener('dragstart', e => { const c = e.target.closest?.('.oc'); if (c) e.dataTransfer.setData('text/plain', c.dataset.o); });
+document.addEventListener('dragstart', e => { const c = e.target.closest?.('.oc'); if (c) { drag = true; e.dataTransfer.setData('text/plain', c.dataset.o); } });
 document.addEventListener('dragover', e => { const col = e.target.closest?.('.col'); if (col) { e.preventDefault(); document.querySelectorAll('.col').forEach(x => x.classList.toggle('drop', x === col)); } });
 document.addEventListener('drop', e => { const col = e.target.closest?.('.col'); document.querySelectorAll('.col').forEach(x => x.classList.remove('drop')); if (!col) return; e.preventDefault();
   const id = e.dataTransfer.getData('text/plain'), o = S.orders.find(x => String(x.id) === id); if (o && o.st !== col.dataset.st) { open = id; setStatus(id, col.dataset.st, o.wh || $('defWh').value); } });
 window.addEventListener('hashchange', route);
-document.addEventListener('visibilitychange', () => { if (!document.hidden && (location.hash || '#orders') === '#orders' && !$('modal').classList.contains('on')) route(); });
-$('right').innerHTML = KLAPI.demo ? 'Демо-режим <button type="button" id="reset">Сбросить демо</button> <a href="index.html" style="color:#fff">Сайт</a>' : '<a href="index.html" style="color:#fff">Сайт</a> <button type="button" id="logout">Выйти</button>';
-if (!KLAPI.demo && !KLAPI.hasKey()) login(); else route();
+document.addEventListener('visibilitychange', () => { if (!document.hidden && (location.hash || '#orders') === '#orders' && !$('modal').classList.contains('on') && !$('lf')) route(); });
+$('right').innerHTML = '<span id="sync" role="status"></span>' + (KLAPI.demo ? 'Демо-режим <button type="button" id="reset">Сбросить демо</button> <a href="index.html" style="color:#fff">Сайт</a>' : '<a href="index.html" style="color:#fff">Сайт</a> <button type="button" id="logout">Выйти</button>');
+if (!KLAPI.demo && !KLAPI.hasKey()) login();
+else {
+  if (!KLAPI.demo) try { const c = JSON.parse(KLAPI.store(CK) || 'null'); if (c && c.products && c.orders) { base = c; got = { stock: true, orders: true }; rebuild(); } } catch (e) {}
+  route();
+}
 }
 </script>
 </body>
