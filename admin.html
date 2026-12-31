@@ -173,7 +173,8 @@ function drawer() {
     <button class="btn ghost" type="button" id="dClose" aria-label="Закрыть">×</button></div>
     ${o.cm ? `<p><b>Комментарий:</b> ${E(o.cm)}</p>` : ''}
     ${personBox(o)}
-    ${live ? `<div class="scanbox"><label class="note" for="pick">Сканируй товары при сборке</label><input class="in" style="width:100%;margin-top:6px" id="pick" autocomplete="off" placeholder="Штрихкод или код"><div class="last" id="pickMsg"></div></div>` : ''}
+    ${live ? `<div class="scanbox"><label class="note" for="pick">Сканируй товары при сборке</label><input class="in" style="width:100%;margin-top:6px" id="pick" autocomplete="off" placeholder="Штрихкод или код"><div class="last" id="pickMsg"></div>
+      <button class="btn" type="button" id="addItem" style="margin-top:8px">+ Добавить позицию</button></div>` : ''}
     <div class="scroll"><table><thead><tr><th>Товар</th><th class="n">Цена</th><th class="n">Кол-во</th>${live ? '<th class="n">Собрано</th><th></th>' : ''}</tr></thead><tbody>
     ${items.map(i => { const p = idx[i.c], pk = picked[o.id]?.[i.c] || 0;
       const us = live ? (pickedU[o.id] || []).filter(u => find(u)?.c === i.c) : String(i.u || '').split(/\s+/).filter(Boolean);
@@ -211,7 +212,7 @@ function onPick(v) {
   const it = p && o.items.find(i => i.c === p.c && i.st === 'активна');
   const pk = picked[o.id] = picked[o.id] || {}, pu = pickedU[o.id] = pickedU[o.id] || [];
   if (!p) { $('pickMsg').innerHTML = `<span class="neg">Код ${E(v)} не найден</span>` + (KL.gtinOf(v) ? ` <button class="btn" type="button" data-plink="${E(v)}">Привязать</button>` : ''); return; }
-  if (!it) { $('pickMsg').innerHTML = `<span class="neg">${E(pName(p.c))} нет в этой брони</span>`; return; }
+  if (!it) { $('pickMsg').innerHTML = `<span class="neg">${E(pName(p.c))} нет в этой брони.</span> ` + (freeOf(p) > 0 ? `<button class="btn" type="button" data-padd="${E(v)}">Добавить в бронь</button>` : '<span class="neg">Свободных по учёту нет, сначала оформи приход.</span>'); return; }
   if (isUnit(v, p)) { if (pu.includes(v)) { $('pickMsg').innerHTML = `<span class="neg">Этот экземпляр уже отсканирован</span>`; return; } pu.push(v); }
   pk[p.c] = (pk[p.c] || 0) + 1;
   savePicked();
@@ -219,6 +220,33 @@ function onPick(v) {
   const extra = pk[p.c] > it.q;
   const done = o.items.filter(i => i.st === 'активна').every(i => (pk[i.c] || 0) >= i.q);
   $('pickMsg').innerHTML = extra ? `<span class="neg">Лишний: ${E(pName(p.c))}</span>` : done ? '<span class="pos">Всё собрано</span>' : `<span class="pos">+1 ${E(pName(p.c))}</span>`;
+}
+
+const freeOf = p => p.dom + p.off - (p.res || 0);
+// Добавить в бронь 1 шт. Старая версия Code.gs этого не умеет: тогда создаём рядом отдельную бронь на то же имя.
+async function addToOrder(id, c) {
+  const o = S.orders.find(x => String(x.id) === String(id)); if (!o) return false;
+  let r = await KLAPI.call('setQty', { id, c, q: 1, add: true }), msg = 'Добавлено: ' + pName(c);
+  if (!r.ok && r.error === 'Позиция не найдена') {
+    r = await KLAPI.call('reserve', { name: o.name, cm: 'Добавка к брони № ' + id, items: [{ c, q: 1 }] });
+    if (r.ok) { id = r.id; msg = `Создана бронь № ${id}, добавка к № ${o.id}`; }
+  }
+  if (!r.ok) { if (r.auth) { KLAPI.setKey(''); login(); } else toast(r.error || 'Ошибка'); await refresh(); return false; }
+  await refresh(); open = String(id); viewOrders(); drawer(); toast(msg);
+  return true;
+}
+function addDialog() {
+  const id = open; let busy = false;
+  $('modalBody').innerHTML = `<h2>Добавить в бронь № ${E(id)}</h2>
+    <input class="in" id="lq" type="search" placeholder="Название или код" aria-label="Название или код" style="width:100%"><div id="lr" class="scroll" style="max-height:50vh;margin-top:8px"></div>
+    <div class="row" style="margin:12px 0 0;justify-content:flex-end"><button class="btn ghost" type="button" id="mNo">Закрыть</button></div>`;
+  $('modal').classList.add('on'); $('mNo').onclick = () => $('modal').classList.remove('on');
+  const draw = () => { const q = $('lq').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const r = S.products.filter(p => { const t = (KL.fullName(p) + ' ' + p.c + ' ' + (p.b || '') + ' ' + (p.e || '')).toLowerCase(); return freeOf(p) > 0 && q.every(w => t.includes(w)); }).slice(0, 60);
+    $('lr').innerHTML = r.map(p => `<button class="btn ghost" type="button" data-pick="${E(p.c)}" style="display:block;width:100%;height:auto;min-height:40px;white-space:normal;text-align:left;margin:2px 0">${E(KL.fullName(p))} <span class="code">${E(p.c)}</span> · свободно ${freeOf(p)}</button>`).join('') || '<p class="note">Среди свободных ничего не найдено</p>'; };
+  $('lq').oninput = draw; draw(); $('lq').focus();
+  $('lr').onclick = async e => { const b = e.target.closest('[data-pick]'); if (!b || busy) return;
+    busy = true; if (await addToOrder(id, b.dataset.pick)) $('modal').classList.remove('on'); else draw(); busy = false; };
 }
 
 /* ---------- Остатки ---------- */
@@ -414,6 +442,8 @@ document.addEventListener('click', e => {
   else if (b.dataset.link) linkDialog(b.dataset.link, () => { const u = D.unknown; D.unknown = {}; Object.keys(u).forEach(v => addCode(v, u[v])); saveDraft(); drawScan(); });
   else if (b.dataset.unk) { delete D.unknown[b.dataset.unk]; saveDraft(); drawScan(); }
   else if (b.dataset.plink) { const v = b.dataset.plink; linkDialog(v, () => { drawer(); onPick(v); }); }
+  else if (b.id === 'addItem') addDialog();
+  else if (b.dataset.padd) { const v = b.dataset.padd, p = find(v); b.disabled = true; if (p) addToOrder(open, p.c).then(ok => { if (ok) onPick(v); else b.disabled = false; }); }
   else if (b.dataset.hget || b.dataset.hres) { const r = invHistory().find(x => String(x.id) === (b.dataset.hget || b.dataset.hres)); if (r) (b.dataset.hget ? downloadInv : resumeInv)(r); }
   else if (b.dataset.rm) { const us = unitsOf(b.dataset.rm); D.units = (D.units || []).filter(u => !us.includes(u)); delete D.counts[b.dataset.rm]; D.order = D.order.filter(c => c !== b.dataset.rm); saveDraft(); drawScan(); }
   else if (b.id === 'reset') ask('<h2>Сбросить демо?</h2><p>Вернутся исходные остатки и примеры броней.</p>', () => { KLAPI.resetDemo(); route(); }, 'Сбросить');
