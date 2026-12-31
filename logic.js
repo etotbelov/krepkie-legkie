@@ -227,8 +227,18 @@ var KL = (function () {
       var o = findOrder(s, a.id);
       if (!o || (o.st !== 'Новая' && o.st !== 'Собрана')) return err('Бронь нельзя изменить');
       var it = null; o.items.forEach(function (x) { if (x.c === a.c && x.st === 'активна') it = x; });
-      if (!it) return err('Позиция не найдена');
+      if (!it && !a.add) return err('Позиция не найдена');
       var q = Math.max(0, int(a.q)), p = index(s)[a.c], r = reserved(s);
+      // add = true: добавить q штук, даже если такой позиции в брони не было
+      if (a.add) {
+        if (!p) return err('Товар не найден');
+        if (!q) return err('Укажи количество');
+        var free = Math.max(0, avail(p, r));
+        if (q > free) return err('Доступно только ' + free);
+        if (it) it.q += q; else o.items.push({ c: p.c, q: q, iss: 0, st: 'активна' });
+        log(s, now, p.c, '', 'Изменение брони', q, o.id);
+        return { ok: true };
+      }
       var max = p ? avail(p, r) + it.q : it.q;
       if (q > max) return err('Доступно только ' + max);
       log(s, now, a.c, '', 'Изменение брони', q - it.q, o.id);
