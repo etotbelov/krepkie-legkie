@@ -27,7 +27,7 @@ var KLAPI = (function () {
       if (KL.WRITE.indexOf(action) >= 0 && res.ok) ls(DK, JSON.stringify(s));
       return new Promise(function (ok) { setTimeout(function () { ok(JSON.parse(JSON.stringify(res))); }, 120); });
     }
-    if (KL.ADMIN.indexOf(action) >= 0) a.key = ls(KK) || '';
+    if (KL.ADMIN.indexOf(action) >= 0 || a.admin) a.key = ls(KK) || '';
     return fetch(cfg.api, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(a) })
       .then(function (r) { return r.json(); })
       .catch(function () { return { ok: false, error: 'Нет связи с сервером' }; });

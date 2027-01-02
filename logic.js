@@ -64,11 +64,28 @@ var KL = (function () {
     if (/^\d{8,14}$/.test(v)) return v.replace(/^0(?=\d{13}$)/, '');
     return '';
   }
+  // Сканер печатает как клавиатура: при русской раскладке вместо латиницы приходит кириллица и чужие знаки.
+  // Возвращаем символы тех же клавиш. Буквы на Mac и Windows совпадают, знаки стоят на разных клавишах.
+  var KEYS = {}, MAC = { '"': '@', '№': '#', '%': '$', ':': '%', ',': '^', '.': '&', ';': '*', 'ё': '\\', 'Ё': '|' },
+    WIN = { '"': '@', '№': '#', ';': '$', ':': '^', '?': '&', '.': '/', ',': '?', '/': '|', 'ё': '`', 'Ё': '~' };
+  'йцукенгшщзхъфывапролджэячсмитьбю'.split('').forEach(function (x, i) { KEYS[x] = "qwertyuiop[]asdfghjkl;'zxcvbnm,.".charAt(i); KEYS[x.toUpperCase()] = 'QWERTYUIOP{}ASDFGHJKL:"ZXCVBNM<>'.charAt(i); });
+  var RUS = /[а-яё№]/i, MARK = /^[!"%&'()*+,\-.\/0-9:;<=>?A-Z_a-z]+$/; // MARK: знаки, которые бывают в коде маркировки
+  function latin(v) {
+    v = String(v || ''); if (!RUS.test(v)) return v;
+    var by = function (t) { return v.split('').map(function (x) { return KEYS[x] || t[x] || x; }).join(''); };
+    var mac = typeof navigator === 'undefined' || /Mac|iP(hone|ad|od)/.test(navigator.platform || ''), a = by(mac ? MAC : WIN), b = by(mac ? WIN : MAC);
+    return !MARK.test(a) && MARK.test(b) ? b : a;
+  }
+  // Код, введённый в русской раскладке → латиницей. Настоящие русские коды товаров («УТ-00003182») не трогаем.
+  function fixScan(products, m, v) {
+    v = String(v || '').trim(); if (!RUS.test(v) || m[v]) return v;
+    var l = latin(v); return unitOf(l) || findByScan(products, m, l) ? l : v;
+  }
   // Длинный код = конкретная пачка (DataMatrix «Честного знака»): в нём GTIN товара + серийный номер.
   // Короткий код = тип товара: EAN, код товара, внешний код МоегоСклада. Старые пачки бывают только с EAN.
   function unitOf(v) {
     v = String(v || '').replace(/[\u001d]/g, '').trim();
-    return /^01\d{14}21/.test(v) || (v.length >= 25 && /^\d{14}/.test(v)) ? v : '';
+    return /^01\d{14}21/.test(v) || (v.length >= 25 && /^\d{14}/.test(v)) ? latin(v) : '';
   }
   // Учёт экземпляров: s.units[код пачки] = {c, t, id, d, wh} — пачка ушла со склада (выдана или списана).
   function unitsGone(s, list) { var u = s.units || {}; return (list || []).filter(function (v) { return u[unitOf(v)]; }); }
@@ -110,6 +127,35 @@ var KL = (function () {
     return { map: out, unknown: unknown, idx: m };
   }
 
+  // Документы: каждая инвентаризация, приход, перемещение и списание одной записью с номером и полными кодами пачек.
+  // s.docs[] = {t, no, d, wh, to, cm, rows: [{c, was, q, u, scan}]}, нумерация у каждого вида своя.
+  var DOCS = ['Инвентаризация', 'Приход', 'Перемещение', 'Списание'], PART = 'восстановлено из журнала';
+  function lastNo(docs, t) { return docs.reduce(function (a, x) { return x.t === t ? Math.max(a, x.no) : a; }, 0); }
+  // Операции до появления документов: собираем из журнала по виду, минуте и складу (в журнале инвентаризаций только расхождения)
+  function docsOf(journal) {
+    var out = [], by = Object.create(null);
+    journal.forEach(function (j) {
+      if (DOCS.indexOf(j.t) < 0 || (j.t === 'Перемещение' && j.q > 0)) return;
+      var to = j.t === 'Перемещение' ? String(j.cm).replace(/^→\s*/, '') : '', k = [j.t, j.d, j.wh, to].join('|'), x = by[k];
+      if (!x) { x = by[k] = { t: j.t, no: lastNo(out, j.t) + 1, d: j.d, wh: j.wh, to: to, cm: PART, rows: [] }; out.push(x); }
+      var inv = j.t === 'Инвентаризация' && /было (-?\d+), стало (-?\d+)/.exec(j.cm), u = /пачки: (.+)$/.exec(j.cm);
+      x.rows.push({ c: j.c, was: inv ? int(inv[1]) : '', q: inv ? int(inv[2]) : Math.abs(j.q), u: u ? u[1].split(/\s+/).map(function (v) { return unitOf(v) || v; }) : [], scan: true });
+    });
+    return out;
+  }
+  function addDoc(s, t, now, wh, to, cm, rows) {
+    if (!rows.length) return 0;
+    var x = { t: t, no: lastNo(s.docs, t) + 1, d: now, wh: wh, to: to || '', cm: String(cm || ''), rows: rows };
+    s.docs.push(x); return x.no;
+  }
+  // Полные коды пачек по товарам, без повторов
+  function unitsBy(s, m, list) {
+    var by = {};
+    (list || []).forEach(function (v) { v = unitOf(v); var p = v && findByScan(s.products, m, v); if (p) { var l = by[p.c] = by[p.c] || []; if (l.indexOf(v) < 0) l.push(v); } });
+    return by;
+  }
+  function docRows(map, by) { return Object.keys(map).filter(function (c) { return map[c]; }).map(function (c) { return { c: c, was: '', q: map[c], u: by[c] || [], scan: true }; }); }
+
   // Люди из Telegram: s.people[id] = {id, n, u, st, d}. Новый человек бронирует сразу, но до одобрения только один раз.
   var WAIT = 'ждёт', YES = 'одобрен', NO = 'заблокирован';
   function activeOf(s, tg) { return s.orders.filter(function (o) { return o.tg && String(o.tg) === String(tg) && (o.st === 'Новая' || o.st === 'Собрана'); }); }
@@ -129,6 +175,7 @@ var KL = (function () {
     reserve: function (s, a, now) {
       var name = String(a.name || '').trim().slice(0, 60);
       if (!name) return err('Укажи имя');
+      // a.admin: бронь вручную из админки, пароль проверяет сервер.
       // a.who ставит только сервер после проверки подписи Telegram (в демо-режиме его нет)
       var w = a.who, who = null;
       if (w) {
@@ -145,7 +192,7 @@ var KL = (function () {
       var r = reserved(s), short = [];
       codes.forEach(function (c) {
         var p = m[c];
-        var av = p && p.show !== false ? Math.max(0, avail(p, r)) : 0;
+        var av = p && (p.show !== false || a.admin) ? Math.max(0, avail(p, r)) : 0;
         if (want[c] > av) short.push({ c: c, a: av });
       });
       if (short.length) return { ok: false, error: 'Часть товаров уже разобрали', short: short };
@@ -183,6 +230,8 @@ var KL = (function () {
       }) };
     },
 
+    docs: function (s) { return { ok: true, docs: (s.docs || docsOf(s.journal)).slice(-200).reverse() }; },
+
     journal: function (s) { return { ok: true, journal: s.journal.slice(-500).reverse() }; },
 
     setStatus: function (s, a, now) {
@@ -198,7 +247,7 @@ var KL = (function () {
         o.wh = w;
         var gone = unitsGone(s, a.units); if (gone.length) return err(goneMsg(s, gone));
         var units = {};
-        (a.units || []).forEach(function (u) { var p = findByScan(s.products, m, u); if (p) (units[p.c] = units[p.c] || []).push(String(u).trim()); });
+        (a.units || []).forEach(function (u) { var p = findByScan(s.products, m, u); if (p) (units[p.c] = units[p.c] || []).push(unitOf(u) || String(u).trim()); });
         o.items.forEach(function (it) {
           if (it.st !== 'активна') return;
           if (units[it.c]) it.u = units[it.c].join(' ');
@@ -247,37 +296,37 @@ var KL = (function () {
     },
 
     // Инвентаризация склада. full=true: всё, что не отсканировали, обнуляется.
-    // s.invs: полный список факта, включая совпавшее с учётом, вместе с кодами пачек (в журнал идут только расхождения).
+    // В документ идёт полный список факта, включая совпавшее с учётом (в журнал только расхождения).
     inventory: function (s, a, now) {
-      var k = whKey(a.wh), rs = resolve(s, a.counts), n = 0, byC = {}, rows = [];
-      (a.units || []).forEach(function (v) { v = unitOf(v); var p = v && findByScan(s.products, rs.idx, v); if (p) { var l = byC[p.c] = byC[p.c] || []; if (l.indexOf(v) < 0) l.push(v); } });
+      s.docs = s.docs || docsOf(s.journal);
+      var k = whKey(a.wh), rs = resolve(s, a.counts), n = 0, by = unitsBy(s, rs.idx, a.units), rows = [];
       s.products.forEach(function (p) {
         var has = Object.prototype.hasOwnProperty.call(rs.map, p.c);
         if (!has && !a.full) return;
         var fact = has ? rs.map[p.c] : 0, diff = fact - p[k];
-        if (has || diff) rows.push({ c: p.c, was: p[k], q: fact, scan: has, u: byC[p.c] || [] });
+        if (has || diff) rows.push({ c: p.c, was: p[k], q: fact, scan: has, u: by[p.c] || [] });
         if (diff) { log(s, now, p.c, a.wh, 'Инвентаризация', diff, '', 'было ' + p[k] + ', стало ' + fact); p[k] = fact; n++; }
       });
-      (s.invs = s.invs || []).push({ d: now, wh: a.wh, full: !!a.full, rows: rows });
-      return { ok: true, changed: n, saved: rows.length, unknown: rs.unknown };
+      return { ok: true, changed: n, no: addDoc(s, 'Инвентаризация', now, a.wh, '', a.cm, rows), unknown: rs.unknown };
     },
 
     receive: function (s, a, now) {
+      s.docs = s.docs || docsOf(s.journal);
       var k = whKey(a.wh), rs = resolve(s, a.counts);
       unitsBack(s, a.units);
       Object.keys(rs.map).forEach(function (c) { var q = rs.map[c]; if (q) { rs.idx[c][k] += q; log(s, now, c, a.wh, 'Приход', q, '', a.cm); } });
-      return { ok: true, unknown: rs.unknown };
+      return { ok: true, no: addDoc(s, 'Приход', now, a.wh, '', a.cm, docRows(rs.map, unitsBy(s, rs.idx, a.units))), unknown: rs.unknown };
     },
 
     // Списание со склада (брак, подарок без брони, пропажа)
     writeoff: function (s, a, now) {
+      s.docs = s.docs || docsOf(s.journal);
       var k = whKey(a.wh), gone = unitsGone(s, a.units);
       if (gone.length) return err(goneMsg(s, gone));
-      var rs = resolve(s, a.counts), byC = {};
-      (a.units || []).forEach(function (v) { var p = findByScan(s.products, rs.idx, v); if (p) (byC[p.c] = byC[p.c] || []).push(v); });
-      Object.keys(rs.map).forEach(function (c) { var q = rs.map[c]; if (q) { rs.idx[c][k] -= q; log(s, now, c, a.wh, 'Списание', -q, '', [a.cm, byC[c] ? 'пачки: ' + byC[c].join(' ') : ''].filter(Boolean).join('; ')); } });
+      var rs = resolve(s, a.counts), by = unitsBy(s, rs.idx, a.units);
+      Object.keys(rs.map).forEach(function (c) { var q = rs.map[c]; if (q) { rs.idx[c][k] -= q; log(s, now, c, a.wh, 'Списание', -q, '', [a.cm, by[c] ? 'пачки: ' + by[c].join(' ') : ''].filter(Boolean).join('; ')); } });
       unitsMark(s, a.units, function (v) { return findByScan(s.products, rs.idx, v); }, 'Списание', '', a.wh, now);
-      return { ok: true, unknown: rs.unknown };
+      return { ok: true, no: addDoc(s, 'Списание', now, a.wh, '', a.cm, docRows(rs.map, by)), unknown: rs.unknown };
     },
 
     // Привязать код маркировки или EAN к товару: дальше сканер узнаёт его сам
@@ -294,17 +343,18 @@ var KL = (function () {
     move: function (s, a, now) {
       var kf = whKey(a.from), kt = whKey(a.to);
       if (kf === kt) return err('Склады совпадают');
+      s.docs = s.docs || docsOf(s.journal);
       var rs = resolve(s, a.counts);
       Object.keys(rs.map).forEach(function (c) {
         var q = rs.map[c], p = rs.idx[c]; if (!q) return;
         p[kf] -= q; p[kt] += q;
         log(s, now, c, a.from, 'Перемещение', -q, '', '→ ' + a.to); log(s, now, c, a.to, 'Перемещение', q, '', '← ' + a.from);
       });
-      return { ok: true, unknown: rs.unknown };
+      return { ok: true, no: addDoc(s, 'Перемещение', now, a.from, a.to, a.cm, docRows(rs.map, unitsBy(s, rs.idx, a.units))), unknown: rs.unknown };
     }
   };
 
-  var ADMIN = ['orders', 'person', 'approve', 'stock', 'journal', 'setStatus', 'setQty', 'inventory', 'receive', 'move', 'writeoff', 'linkCode'];
+  var ADMIN = ['orders', 'person', 'approve', 'stock', 'journal', 'docs', 'setStatus', 'setQty', 'inventory', 'receive', 'move', 'writeoff', 'linkCode'];
   var WRITE = ['reserve', 'approve', 'setStatus', 'setQty', 'inventory', 'receive', 'move', 'writeoff', 'linkCode'];
 
   function run(s, a, now) {
@@ -313,5 +363,5 @@ var KL = (function () {
     try { return f(s, a, now); } catch (e) { return err(String(e && e.message || e)); }
   }
 
-  return { run: run, shortTitle: shortTitle, fullName: fullName, strengthOf: strengthOf, findByScan: findByScan, gtinOf: gtinOf, unitOf: unitOf, index: index, STRENGTHS: STRENGTHS, flavorGroups: flavorGroups, FLAVORS: FLAV.map(function (x) { return x[0]; }), ADMIN: ADMIN, WRITE: WRITE, WH: WH, STATUSES: STATUSES };
+  return { run: run, shortTitle: shortTitle, fullName: fullName, strengthOf: strengthOf, findByScan: findByScan, gtinOf: gtinOf, unitOf: unitOf, fixScan: fixScan, docsOf: docsOf, DOCS: DOCS, index: index, STRENGTHS: STRENGTHS, flavorGroups: flavorGroups, FLAVORS: FLAV.map(function (x) { return x[0]; }), ADMIN: ADMIN, WRITE: WRITE, WH: WH, STATUSES: STATUSES };
 })();
