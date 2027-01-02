@@ -75,6 +75,7 @@ tr:last-child td{border-bottom:0}
 .side textarea{width:100%;height:140px;border-radius:10px;border:1px solid var(--line);background:var(--card);padding:10px;font-size:14px;resize:vertical}
 .qty{width:72px;height:34px;border-radius:8px;border:1px solid var(--line);background:var(--card);text-align:right;padding:0 8px}
 .x{border:0;background:none;color:var(--mut);font-size:18px;width:32px;height:32px}
+.doc{border-top:1px solid var(--line)}.doc>button{display:flex;flex-wrap:wrap;gap:2px 16px;width:100%;border:0;background:none;padding:12px 4px;text-align:left}.doc>button:hover{background:var(--soft)}
 .note{font-size:13px;color:var(--mut)}
 .drawer{position:fixed;top:0;right:0;bottom:0;width:min(520px,100%);background:var(--bg);box-shadow:-8px 0 30px rgb(0 0 0/.25);transform:translateX(105%);transition:transform .2s;overflow:auto;padding:20px;z-index:4}
 .drawer.on{transform:none}
@@ -117,10 +118,11 @@ const SC = { 'Новая': '#ff5a3c', 'Собрана': '#d99a00', 'Переда
 const WH = KL.WH;
 let S = { products: [], orders: [], journal: [], people: {} }, idx = {}, open = null, picked = {}, pickedU = {}, showAll = {};
 // Отсканированное при сборке хранится в браузере, чтобы пережить перезагрузку до выдачи
-try { ({ picked = {}, pickedU = {} } = JSON.parse(KLAPI.store('kl-picked') || '{}')); } catch (e) {}
+try { ({ picked = {}, pickedU = {} } = JSON.parse(KLAPI.store('kl-picked') || '{}')); Object.keys(pickedU).forEach(k => { pickedU[k] = pickedU[k].map(u => KL.unitOf(u) || u); }); } catch (e) {}
 const savePicked = () => KLAPI.store('kl-picked', JSON.stringify({ picked, pickedU }));
 let found = new Map();
 const find = v => { if (!found.has(v)) found.set(v, KL.findByScan(S.products, idx, v)); return found.get(v); };
+const fix = v => KL.fixScan(S.products, idx, v); // код, введённый в русской раскладке, переводим в латиницу
 // Длинный код (DataMatrix) = конкретная пачка, короткий (EAN, код товара, внешний код МС) = тип товара
 const isUnit = (v, p) => !!KL.unitOf(v) && v !== p.c && v !== p.b;
 
@@ -244,7 +246,7 @@ const orderN = o => o.items.filter(i => i.st !== 'отменена').reduce((a, 
 /* ---------- Брони ---------- */
 function viewOrders() {
   const by = {}; KL.STATUSES.forEach(s => by[s] = []); S.orders.forEach(o => (by[o.st] || (by[o.st] = [])).push(o));
-  $('main').innerHTML = `<div class="row"><h2 style="margin:0">Брони</h2><span class="note">Перетащи карточку в другую колонку или открой её. Сканер в карточке помогает собрать.</span>
+  $('main').innerHTML = `<div class="row"><h2 style="margin:0">Брони</h2><button class="btn pri" type="button" id="newOrder">+ Новая бронь</button><span class="note">Перетащи карточку в другую колонку или открой её. Сканер в карточке помогает собрать.</span>
     <span style="margin-left:auto" class="note">Склад сборки по умолчанию</span><select class="in" id="defWh">${WH.map(w => `<option>${w}</option>`).join('')}</select></div>
     <div class="board">${KL.STATUSES.map(s => { const list = by[s], lim = (s === 'Передана' || s === 'Отменена') && !showAll[s] ? 12 : 1e9;
       return `<section class="col" data-st="${s}" style="--c:${SC[s]}"><h3><span style="font:inherit;color:inherit"><i class="dot"></i>${s}</span><span>${list.length}</span></h3>
@@ -300,6 +302,7 @@ async function setStatus(id, to, wh) {
   else go();
 }
 function onPick(v) {
+  v = fix(v); v = KL.unitOf(v) || v;
   const o = S.orders.find(x => String(x.id) === String(open)), p = find(v);
   const it = p && o.items.find(i => i.c === p.c && i.st === 'активна');
   const pk = picked[o.id] = picked[o.id] || {}, pu = pickedU[o.id] = pickedU[o.id] || [];
@@ -322,7 +325,7 @@ async function addToOrder(id, c) {
   let r = noAdd ? null : await write('setQty', { id, c, q: 1, add: true }, { quiet: true }), msg = 'Добавлено: ' + pName(c), to = id;
   if (!r || (!r.ok && r.error === 'Позиция не найдена')) {
     noAdd = true;
-    r = await write('reserve', { name: o.name, cm: 'Добавка к брони № ' + id, items: [{ c, q: 1 }] }, { quiet: true });
+    r = await write('reserve', { admin: true, name: o.name, cm: 'Добавка к брони № ' + id, items: [{ c, q: 1 }] }, { quiet: true });
     if (r.ok) { to = r.id; msg = `Создана бронь № ${to}, добавка к № ${o.id}`; }
   }
   if (!r.ok) { if (!r.auth) toast(r.error || 'Ошибка'); return false; }
@@ -343,6 +346,60 @@ function addDialog() {
   $('lr').onclick = async e => { const b = e.target.closest('[data-pick]'); if (!b || busy) return;
     busy = true; b.disabled = true; b.append(' · добавляю…'); const done = await addToOrder(id, b.dataset.pick); busy = false;
     if (!b.isConnected) return; if (done) $('modal').classList.remove('on'); else draw(); };
+}
+
+// Новая бронь вручную. Черновик переживает закрытие окна, пока бронь не создана.
+let NB = null, nbBusy = false;
+function newOrder() {
+  NB = NB || { name: '', cm: '', items: {}, units: [] };
+  const names = [...new Set(S.orders.map(o => o.name))].slice(0, 100);
+  $('modalBody').innerHTML = `<h2>Новая бронь</h2>
+    <input class="in" id="nbName" maxlength="60" list="nbNames" autocomplete="off" placeholder="Для кого" aria-label="Для кого" style="width:100%"><datalist id="nbNames">${names.map(n => `<option value="${E(n)}">`).join('')}</datalist>
+    <input class="in" id="nbCm" maxlength="200" autocomplete="off" placeholder="Комментарий, необязательно" aria-label="Комментарий" style="width:100%;margin-top:8px">
+    <input class="in" id="nbQ" type="search" autocomplete="off" placeholder="Найди товар или отсканируй код" aria-label="Найди товар или отсканируй код" style="width:100%;margin-top:8px"><div class="last" id="nbMsg" role="status"></div>
+    <div id="nbFound" class="scroll" style="max-height:26vh" hidden></div>
+    <div id="nbItems" style="margin-top:10px;max-height:30vh;overflow:auto"></div>
+    <div class="row" style="margin:14px 0 0;justify-content:flex-end"><b id="nbSum" style="margin-right:auto"></b><button class="btn ghost" type="button" id="mNo">Закрыть</button><button class="btn pri" type="button" id="nbGo">Создать бронь</button></div>`;
+  $('modal').classList.add('on');
+  $('nbName').value = NB.name; $('nbCm').value = NB.cm;
+  const msg = (t, bad) => { $('nbMsg').innerHTML = t ? `<span class="${bad ? 'neg' : 'pos'}">${E(t)}</span>` : ''; };
+  const found = () => { const q = $('nbQ').value.trim().toLowerCase().split(/\s+/).filter(Boolean), box = $('nbFound'); box.hidden = !q.length; if (!q.length) return;
+    box.innerHTML = S.products.filter(p => { const t = (KL.fullName(p) + ' ' + p.c + ' ' + (p.b || '') + ' ' + (p.e || '')).toLowerCase(); return freeOf(p) > 0 && q.every(w => t.includes(w)); }).slice(0, 40)
+      .map(p => `<button class="btn ghost" type="button" data-nb="${E(p.c)}" style="display:block;width:100%;height:auto;min-height:40px;white-space:normal;text-align:left;margin:2px 0">${E(KL.fullName(p))} <span class="code">${E(p.c)}</span> · свободно ${freeOf(p)}</button>`).join('') || '<p class="note" style="padding:0 10px">Среди свободных ничего не найдено</p>'; };
+  const items = () => { const cs = Object.keys(NB.items), n = cs.reduce((a, c) => a + NB.items[c], 0);
+    $('nbItems').innerHTML = cs.map(c => `<div class="row" style="margin:0 0 6px;flex-wrap:nowrap"><span style="flex:1">${E(pName(c))}<span class="note"> · свободно ${idx[c] ? freeOf(idx[c]) : 0}</span></span><input class="qty" type="number" min="1" value="${NB.items[c]}" data-nbq="${E(c)}" aria-label="Количество, ${E(pName(c))}"><button class="x" type="button" data-nbx="${E(c)}" aria-label="Убрать ${E(pName(c))}">×</button></div>`).join('') || '<p class="note">Товаров пока нет</p>';
+    $('nbSum').textContent = n ? `${n} шт, ${rub(cs.reduce((a, c) => a + NB.items[c] * (idx[c]?.p || 0), 0))}` : ''; $('nbGo').disabled = nbBusy || !n; };
+  const add = (p, unit) => {
+    if (unit && NB.units.includes(unit)) return msg('Эта пачка уже добавлена', true);
+    if ((NB.items[p.c] || 0) >= freeOf(p)) return msg(`${pName(p.c)}: свободных больше нет`, true);
+    NB.items[p.c] = (NB.items[p.c] || 0) + 1; if (unit) NB.units.push(unit);
+    msg('Добавлено: ' + pName(p.c)); items(); };
+  $('nbName').oninput = e => { NB.name = e.target.value; }; $('nbCm').oninput = e => { NB.cm = e.target.value; };
+  $('nbQ').oninput = found;
+  $('nbQ').onkeydown = e => { if (e.key !== 'Enter') return; e.preventDefault(); const v = fix(e.target.value), p = find(v); if (!v) return;
+    if (p) { add(p, isUnit(v, p) ? KL.unitOf(v) : ''); e.target.value = ''; found(); } else if (/\d{8}/.test(v) || !$('nbFound').querySelector('[data-nb]')) { msg('Не найдено: ' + v, true); e.target.select(); } };
+  $('nbFound').onclick = e => { const b = e.target.closest('[data-nb]'); if (b && idx[b.dataset.nb]) { add(idx[b.dataset.nb]); $('nbQ').value = ''; found(); $('nbQ').focus(); } };
+  $('nbItems').onclick = e => { const b = e.target.closest('[data-nbx]'); if (!b) return; const c = b.dataset.nbx; delete NB.items[c]; NB.units = NB.units.filter(u => find(u)?.c !== c); msg(''); items(); };
+  $('nbItems').onchange = e => { const c = e.target.dataset.nbq; if (!c) return; const max = idx[c] ? freeOf(idx[c]) : 0, q = Math.max(1, parseInt(e.target.value, 10) || 1);
+    NB.items[c] = Math.max(1, Math.min(q, max)); msg(q > max ? `${pName(c)}: свободно только ${max}` : '', true); items(); };
+  $('mNo').onclick = () => $('modal').classList.remove('on');
+  $('nbGo').onclick = async () => {
+    if (nbBusy) return; const d = NB;
+    if (!d.name.trim()) { msg('Укажи, для кого бронь', true); $('nbName').focus(); return; }
+    nbBusy = true; $('nbGo').disabled = true; $('nbGo').textContent = 'Создаю…'; $('modalBody').inert = true;
+    const r = await write('reserve', { admin: true, name: d.name, cm: d.cm, items: Object.keys(d.items).map(c => ({ c, q: d.items[c] })) }, { quiet: true });
+    nbBusy = false; $('modalBody').inert = false;
+    const here = !!$('nbGo') && $('modal').classList.contains('on');
+    if (!r.ok) { if (r.auth) return;
+      const t = (r.error || 'Ошибка') + (r.short ? ': ' + r.short.map(x => `${pName(x.c)}, свободно ${x.a}`).join('; ') : '');
+      if (here) { $('nbGo').textContent = 'Создать бронь'; items(); msg(t, true); } else toast(t); return; }
+    NB = null;
+    // отсканированные пачки сразу считаются собранными
+    if (d.units.length) { const pu = pickedU[r.id] = [], pk = picked[r.id] = {}; d.units.forEach(u => { const c = find(u)?.c; if (c && (pk[c] || 0) < d.items[c]) { pk[c] = (pk[c] || 0) + 1; pu.push(u); } }); savePicked(); }
+    if (here) $('modal').classList.remove('on');
+    toast(`Создана бронь № ${r.id}`);
+  };
+  found(); items(); $(NB.name ? 'nbQ' : 'nbName').focus();
 }
 
 /* ---------- Остатки ---------- */
@@ -377,10 +434,10 @@ const MODES = {
 };
 let D = null, mode = '';
 const dKey = m => 'kl-draft-' + m;
-function loadDraft(m) { try { D = JSON.parse(KLAPI.store(dKey(m)) || 'null'); } catch (e) { D = null; } if (!D) D = { wh: WH[0], to: WH[1], full: false, counts: {}, order: [], unknown: {} }; }
+function loadDraft(m) { try { D = JSON.parse(KLAPI.store(dKey(m)) || 'null'); } catch (e) { D = null; } if (!D) D = { wh: WH[0], to: WH[1], full: false, counts: {}, order: [], unknown: {} }; else if (D.units) D.units = [...new Set(D.units.map(u => KL.unitOf(u) || u))]; }
 const saveDraft = () => KLAPI.store(dKey(mode), JSON.stringify(D));
 function addCode(v, q) {
-  v = String(v).trim(); if (!v) return null; q = q == null ? 1 : q;
+  v = fix(v); if (!v) return null; q = q == null ? 1 : q;
   const p = find(v), unit = KL.unitOf(v);
   if (!p && unit) { if (D.unknown[unit]) return { dup: true }; D.unknown[unit] = 1; return null; }
   if (!p) { D.unknown[v] = (D.unknown[v] || 0) + q; return null; }
@@ -396,29 +453,32 @@ function parseLine(l) {
 }
 const unitsOf = c => (D.units || []).filter(u => find(u)?.c === c);
 
-/* История инвентаризаций: полный список с кодами пачек хранится в этом браузере, последние 30 */
-const HK = 'kl-inv-history';
-function invHistory() { try { return JSON.parse(KLAPI.store(HK) || '[]') || []; } catch (e) { return []; } }
-function invRecord() {
-  const k = D.wh === 'Дом' ? 'dom' : 'off', z = n => String(n).padStart(2, '0'), t = new Date();
-  const row = (p, q, scan) => ({ c: p.c, n: KL.fullName(p), was: p[k], q, scan, u: scan ? unitsOf(p.c) : [] });
-  return { id: Date.now(), d: `${t.getFullYear()}-${z(t.getMonth() + 1)}-${z(t.getDate())} ${z(t.getHours())}:${z(t.getMinutes())}`, wh: D.wh, full: !!D.full,
-    rows: D.order.map(c => idx[c]).filter(Boolean).map(p => row(p, D.counts[p.c], true))
-      .concat(D.full ? S.products.filter(p => !(p.c in D.counts) && p[k] !== 0).map(p => row(p, 0, false)) : []),
+/* История операций: документы с номерами приходят с сервера. Копия со всеми кодами остаётся в этом браузере, по 30 на каждый вид. */
+const HK = 'kl-inv-history', DT = { inventory: 'Инвентаризация', receive: 'Приход', move: 'Перемещение', writeoff: 'Списание' };
+let docs = null, docsErr = false, docsBusy = false, oldDocs = false, docsRun = 0, openDoc = '';
+function savedRecs() { try { return JSON.parse(KLAPI.store(HK) || '[]') || []; } catch (e) { return []; } }
+function record() {
+  const m = mode, inv = m === 'inventory', k = D.wh === 'Дом' ? 'dom' : 'off', z = n => String(n).padStart(2, '0'), t = new Date();
+  const row = (p, q, scan) => ({ c: p.c, n: KL.fullName(p), was: inv ? p[k] : '', q, scan, u: scan ? unitsOf(p.c) : [] });
+  return { id: Date.now(), m, d: `${t.getFullYear()}-${z(t.getMonth() + 1)}-${z(t.getDate())} ${z(t.getHours())}:${z(t.getMinutes())}`, wh: D.wh, to: m === 'move' ? D.to : '', full: inv && !!D.full,
+    rows: D.order.map(c => idx[c]).filter(Boolean).filter(p => inv || D.counts[p.c]).map(p => row(p, D.counts[p.c], true))
+      .concat(inv && D.full ? S.products.filter(p => !(p.c in D.counts) && p[k] !== 0).map(p => row(p, 0, false)) : []),
     unknown: { ...D.unknown } };
 }
-function saveInv(rec) { // true, если запись действительно легла в хранилище
-  const txt = JSON.stringify([rec, ...invHistory()].slice(0, 30)); KLAPI.store(HK, txt);
+function saveRec(rec) { // true, если запись действительно легла в хранилище
+  const n = {}, txt = JSON.stringify([rec, ...savedRecs()].filter(r => { const m = r.m || 'inventory'; n[m] = (n[m] || 0) + 1; return n[m] <= 30; })); KLAPI.store(HK, txt);
   if (KLAPI.store(HK) !== txt) { KLAPI.store(CK, null); KLAPI.store(HK, txt); } // список важнее копии данных
   return KLAPI.store(HK) === txt;
 }
-function downloadInv(r) {
-  const q = v => '"' + String(v).replace(/"/g, '""') + '"', t = v => q('="' + String(v).replace(/"/g, '""') + '"'); // ="…": Excel не портит длинные коды и нули
-  const lines = [['Код товара', 'Название', 'Было', 'Факт', 'Разница', 'Полный код пачки', 'Отсканировано'].map(q).join(';')];
-  r.rows.forEach(x => (x.u.length ? x.u : ['']).forEach((u, i) => lines.push([t(x.c), q(x.n), ...(i ? ['', '', ''] : [x.was, x.q, x.q - x.was]), u ? t(u) : '', q(x.scan ? 'да' : 'нет, обнулено')].join(';'))));
-  Object.keys(r.unknown || {}).forEach(v => lines.push([t(v), q('Не найден в базе'), '', r.unknown[v], '', '', q('да')].join(';')));
+const docName = r => DT[r.m] + (r.no ? ' № ' + r.no : '');
+const dmy = d => String(d).replace(/^(\d{4})-(\d\d)-(\d\d)/, '$3.$2.$1');
+function download(r) {
+  const inv = r.m === 'inventory', q = v => '"' + String(v).replace(/"/g, '""') + '"', t = v => q('="' + String(v).replace(/"/g, '""') + '"'); // ="…": Excel не портит длинные коды и нули
+  const lines = [['Код товара', 'Название', ...(inv ? ['Было', 'Факт', 'Разница'] : ['Кол-во']), 'Полный код пачки', ...(inv ? ['Отсканировано'] : [])].map(q).join(';')];
+  r.rows.forEach(x => (x.u.length ? x.u : ['']).forEach((u, i) => lines.push([t(x.c), q(x.n || pName(x.c)), ...(inv ? i ? ['', '', ''] : [x.was, x.q, x.q - x.was] : [i ? '' : x.q]), u ? t(u) : '', ...(inv ? [q(x.scan ? 'да' : 'нет, обнулено')] : [])].join(';'))));
+  Object.keys(r.unknown || {}).forEach(v => lines.push([t(v), q('Не найден в базе'), ...(inv ? ['', r.unknown[v], ''] : [r.unknown[v]]), '', ...(inv ? [q('да')] : [])].join(';')));
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
-  a.download = `Инвентаризация ${r.wh} ${r.d.replace(':', '-')}.csv`; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  a.download = `${docName(r)} ${r.wh}${r.to ? ' - ' + r.to : ''} ${r.d.replace(':', '-')}.csv`; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 function resumeInv(r) {
   const go = () => {
@@ -426,16 +486,45 @@ function resumeInv(r) {
     D = { wh: r.wh, to: WH[1], full: r.full, counts: {}, order: rows.map(x => x.c), unknown: { ...r.unknown }, units: rows.flatMap(x => x.u) };
     rows.forEach(x => D.counts[x.c] = x.q); saveDraft(); viewScan('inventory');
   };
-  ask(`<h2>Продолжить список от ${E(r.d)}?</h2><p>Он откроется со всеми кодами, повторный скан той же пачки не засчитается.${D.order.length ? ' Текущий неприменённый список заменится.' : ''}</p><p>Если с тех пор что-то выдали или списали, поправь количество перед применением.</p>`, go, 'Продолжить');
+  ask(`<h2>Продолжить список от ${E(dmy(r.d))}?</h2><p>Он откроется со всеми кодами, повторный скан той же пачки не засчитается.${D.order.length ? ' Текущий неприменённый список заменится.' : ''}</p><p>Если с тех пор что-то выдали или списали, поправь количество перед применением.</p>`, go, 'Продолжить');
+}
+// Старая версия Code.gs документов не знает: собираем их из журнала (последние 500 записей)
+async function loadDocs() {
+  const run = ++docsRun, call = a => KLAPI.call(a); docsBusy = true;
+  let r = oldDocs ? null : await call('docs'), list = null;
+  if (r && !r.ok && r.error === 'Неизвестное действие') { oldDocs = true; r = null; }
+  if (r && r.ok) list = r.docs;
+  else if (!r) { const j = await call('journal'); if (j.ok) { list = KL.docsOf(j.journal.slice().reverse()).reverse(); if (j.journal.length >= 500) list.forEach(x => { x.no = 0; }); } }
+  if (run !== docsRun) return; // уже ушёл более свежий запрос
+  docsBusy = false; docsErr = !list; if (list) docs = list;
+  if ($('hist')) drawHistory();
+}
+// Документ и его копия в браузере: тот же склад, разница не больше 2 минут. Из копии берём то, чего на сервере нет.
+function docList(m) {
+  const mins = d => Date.parse(String(d).replace(' ', 'T')) / 6e4, used = new Set(), fixU = r => ({ ...r, m, rows: r.rows.map(x => ({ ...x, u: x.u.map(u => KL.unitOf(u) || u) })) });
+  const local = savedRecs().filter(r => (r.m || 'inventory') === m).map(fixU);
+  const out = (docs || []).filter(x => x.t === DT[m]).map(x => {
+    const part = x.cm === 'восстановлено из журнала', r = { id: 'd' + (x.no || x.d + x.wh + x.to), m, no: x.no, d: x.d, wh: x.wh, to: x.to, cm: part ? '' : x.cm, rows: x.rows, full: x.rows.some(y => !y.scan), unknown: {}, part };
+    const l = local.filter(h => !used.has(h.id) && h.wh === x.wh && (h.to || '') === (x.to || '') && Math.abs(mins(h.d) - mins(x.d)) <= 2).sort((a, b) => Math.abs(mins(a.d) - mins(x.d)) - Math.abs(mins(b.d) - mins(x.d)))[0];
+    if (l) { used.add(l.id); r.unknown = l.unknown || {}; if (part) { r.rows = l.rows; r.full = l.full; r.part = false; } }
+    return r;
+  });
+  return out.concat(local.filter(l => !used.has(l.id)).map(l => ({ ...l, id: 'l' + l.id, mine: true }))).sort((a, b) => a.d < b.d ? 1 : a.d > b.d ? -1 : (b.no || 0) - (a.no || 0));
 }
 function drawHistory() {
-  const h = invHistory();
-  $('hist').innerHTML = h.length ? `<h3 style="margin:22px 0 8px">Прошлые инвентаризации</h3>${h.map(r => { const s = r.rows.filter(x => x.scan);
-    return `<div style="margin:0 0 12px"><b>${E(r.d)}</b> · ${E(r.wh)}${r.full ? ' · полная' : ''}<div class="note">${s.length} поз., ${s.reduce((a, x) => a + x.q, 0)} шт, полных кодов: ${s.reduce((a, x) => a + x.u.length, 0)}</div>
-      <div class="row" style="margin:4px 0 0"><button class="btn" type="button" data-hget="${r.id}">Скачать</button><button class="btn ghost" type="button" data-hres="${r.id}">Продолжить</button></div></div>`; }).join('')}<p class="note">Хранятся в этом браузере.</p>` : '';
+  const list = docList(mode), inv = mode === 'inventory', sum = (r, f) => r.rows.reduce((a, x) => a + f(x), 0);
+  const body = r => `<div class="scroll" style="max-height:50vh;margin:0 0 10px"><table><thead><tr><th>Товар</th>${inv ? '<th class="n">Было</th><th class="n">Факт</th><th class="n">Разница</th>' : '<th class="n">Кол-во</th>'}</tr></thead><tbody>
+    ${r.rows.map(x => { const d = x.q - x.was; return `<tr><td>${E(idx[x.c] ? pName(x.c) : x.n || x.c)} <span class="code">${E(x.c)}</span>${x.scan ? '' : ' <span class="note">не отсканировано</span>'}${x.u.length ? `<div class="code" style="white-space:normal;overflow-wrap:anywhere">${x.u.map(E).join('<br>')}</div>` : ''}</td>${inv ? `<td class="n">${x.was}</td><td class="n">${x.q}</td><td class="n ${d < 0 ? 'neg' : d > 0 ? 'pos' : ''}">${d > 0 ? '+' : ''}${d}</td>` : `<td class="n">${x.q}</td>`}</tr>`; }).join('')}
+    ${Object.keys(r.unknown || {}).map(v => `<tr><td><span class="neg">Не найден в базе</span> <span class="code">${E(v)}</span></td>${inv ? '<td></td>' : ''}<td class="n">${r.unknown[v]}</td>${inv ? '<td></td>' : ''}</tr>`).join('')}</tbody></table></div>
+    <div class="row"><button class="btn" type="button" data-hget="${E(r.id)}">Скачать</button>${inv && !r.part ? `<button class="btn ghost" type="button" data-hres="${E(r.id)}">Продолжить</button>` : ''}</div>`;
+  $('hist').innerHTML = `<h3 style="margin:26px 0 8px;font:700 17px Unbounded,sans-serif">История</h3>` + (docsErr ? '<p class="neg">Не удалось загрузить историю с сервера. <button class="btn" type="button" id="docsRetry">Повторить</button></p>' : '') +
+    (list.map(r => { const codes = sum(r, x => x.u.length);
+      return `<div class="doc"><button type="button" data-doc="${E(r.id)}" aria-expanded="${openDoc === r.id}"><b>${E(docName(r))}</b><span>${E(dmy(r.d))}</span><span>${E(r.wh)}${r.to ? ' → ' + E(r.to) : ''}${r.full ? ', полная' : ''}</span>
+        <span class="note">${r.rows.length} поз., ${sum(r, x => x.q)} шт${codes ? `, полных кодов: ${codes}` : ''}${r.part && inv ? '. Только расхождения: полный список тогда не сохранялся' : ''}${r.mine && !docsBusy ? '. Только в этом браузере' : ''}${r.cm ? '. ' + E(r.cm) : ''}</span></button>${openDoc === r.id ? body(r) : ''}</div>`; }).join('') ||
+      (docs || docsErr ? docsErr ? '' : '<p class="note">Пока пусто.</p>' : '')) + (!docs && !docsErr ? '<p class="note">Загружаю историю…</p>' : '');
 }
 function viewScan(m) {
-  mode = m; loadDraft(m); const M = MODES[m];
+  if (mode !== m) openDoc = ''; mode = m; loadDraft(m); const M = MODES[m];
   const whSel = (id, val) => `<select class="in" id="${id}">${WH.map(w => `<option${w === val ? ' selected' : ''}>${w}</option>`).join('')}</select>`;
   $('main').innerHTML = `<div class="row"><h2 style="margin:0">${M.title}</h2>
     ${m === 'move' ? `<span class="note">Откуда</span>${whSel('wh', D.wh)}<span class="note">Куда</span>${whSel('to', D.to)}` : `<span class="note">Склад</span>${whSel('wh', D.wh)}`}
@@ -446,16 +535,16 @@ function viewScan(m) {
     <div class="side"><h3 style="margin:0 0 8px">Вставить список</h3><p class="note">Каждый код с новой строки. Можно «код;количество» или «код количество».</p>
       <textarea id="paste" placeholder="4600000000001&#10;4600000000002;3"></textarea><div class="row" style="margin:8px 0 0"><button class="btn" type="button" id="pasteGo">Добавить</button></div>
       <div id="sum" style="margin-top:14px"></div>
-      <div class="row" style="margin-top:14px"><button class="btn pri" type="button" id="apply">${M.btn}</button><button class="btn ghost" type="button" id="clear">Очистить</button></div><div id="hist"></div></div></div>`;
+      <div class="row" style="margin-top:14px"><button class="btn pri" type="button" id="apply">${M.btn}</button><button class="btn ghost" type="button" id="clear">Очистить</button></div></div></div><div id="hist"></div>`;
   $('wh').onchange = e => { D.wh = e.target.value; saveDraft(); drawScan(); };
   if ($('to')) $('to').onchange = e => { D.to = e.target.value; saveDraft(); };
   if ($('full')) $('full').onchange = e => { D.full = e.target.checked; saveDraft(); drawScan(); };
-  $('sc').addEventListener('keydown', e => { if (e.key !== 'Enter') return; e.preventDefault(); const v = e.target.value; e.target.value = ''; const p = addCode(v);
+  $('sc').addEventListener('keydown', e => { if (e.key !== 'Enter') return; e.preventDefault(); const v = fix(e.target.value); e.target.value = ''; const p = addCode(v);
     $('last').innerHTML = p?.dup ? `<span class="neg">Эта пачка уже отсканирована${p.dup.c ? ': ' + E(p.dup.br + ' ' + p.dup.t) : ''}. Не засчитана</span>` : p ? `<span class="pos">+1 ${E(p.br + ' ' + p.t)} → ${D.counts[p.c]}</span>` : v.trim() ? `<span class="neg">Код ${E(v)} не найден</span>` : ''; saveDraft(); drawScan(); });
   $('pasteGo').onclick = () => { let dup = 0; $('paste').value.split(/\r?\n/).forEach(l => { const [c, q] = parseLine(l); if (c && addCode(c, q)?.dup) dup++; }); $('paste').value = ''; if (dup) toast(`Повторных пачек не засчитано: ${dup}`); saveDraft(); drawScan(); };
   $('clear').onclick = () => ask('<h2>Очистить список?</h2><p>Отсканированное пропадёт.</p>', () => { KLAPI.store(dKey(m), null); viewScan(m); }, 'Очистить');
   $('apply').onclick = applyScan;
-  drawScan(); if (m === 'inventory') drawHistory(); if (applying.has(m)) lockScan(); else $('sc').focus();
+  drawScan(); loadDocs(); drawHistory(); if (applying.has(m)) lockScan(); else $('sc').focus();
 }
 const applying = new Set();
 const lockScan = () => { ['sc', 'paste', 'pasteGo', 'apply', 'clear'].forEach(i => { $(i).disabled = true; }); $('apply').textContent = 'Записываю…'; };
@@ -505,12 +594,12 @@ async function applyScan() {
   const txt = mode === 'inventory' ? D.full ? `Остатки склада «${D.wh}» станут равны факту. Всё, что не отсканировано, обнулится.` : `На складе «${D.wh}» изменятся только отсканированные товары (${codes.length} поз.). Остальные останутся как были. Чтобы их обнулить, поставь галочку «Полная».` : mode === 'receive' ? `Товар добавится на склад «${D.wh}».` : mode === 'writeoff' ? `Товар спишется со склада «${D.wh}».` : `Товар перейдёт со склада «${D.wh}» на «${D.to}».`;
   ask(`<h2>${MODES[mode].btn}?</h2><p>${txt}</p>`, async () => {
     if (applying.has(m)) return;
-    const rec = m === 'inventory' ? invRecord() : null, data = m === 'move' ? { from: D.wh, to: D.to, counts } : { wh: D.wh, counts, full: D.full, units: D.units || [] };
+    const rec = record(), data = m === 'move' ? { from: D.wh, to: D.to, counts, units: D.units || [] } : { wh: D.wh, counts, full: D.full, units: D.units || [] };
     applying.add(m); lockScan();
     const r = await write(m, data); applying.delete(m);
     if (r.ok) {
-      let msg = 'Готово, записано в журнал';
-      if (rec) { msg = saveInv(rec) ? 'Готово, полный список сохранён и скачан' : 'Готово. В браузере нет места, список только в скачанном файле'; downloadInv(rec); }
+      const kept = saveRec(rec); rec.no = r.no; let msg = `${docName(rec)}: записано`;
+      if (m === 'inventory') { msg += kept ? ', список скачан' : '. В браузере нет места, список в скачанном файле'; download(rec); }
       KLAPI.store(dKey(m), null); toast(msg);
     }
     if (tab() === m && $('apply')) viewScan(m);
@@ -559,11 +648,14 @@ document.addEventListener('click', e => {
   else if (b.dataset.link) linkDialog(b.dataset.link, () => { const u = D.unknown; D.unknown = {}; Object.keys(u).forEach(v => addCode(v, u[v])); saveDraft(); drawScan(); });
   else if (b.dataset.unk) { delete D.unknown[b.dataset.unk]; saveDraft(); drawScan(); }
   else if (b.dataset.plink) { const v = b.dataset.plink; linkDialog(v, () => { drawer(); onPick(v); }); }
+  else if (b.id === 'newOrder') newOrder();
   else if (b.id === 'addItem') addDialog();
   else if (b.dataset.padd) { const v = b.dataset.padd, p = find(v), id = open; b.disabled = true; b.textContent = 'Добавляю…'; if (p) addToOrder(id, p.c).then(ok => { if (tab() === 'orders' && open && (ok || open === id)) onPick(v); }); }
-  else if (b.dataset.hget || b.dataset.hres) { const r = invHistory().find(x => String(x.id) === (b.dataset.hget || b.dataset.hres)); if (r) (b.dataset.hget ? downloadInv : resumeInv)(r); }
+  else if (b.dataset.hget || b.dataset.hres) { const r = docList(mode).find(x => x.id === (b.dataset.hget || b.dataset.hres)); if (r) (b.dataset.hget ? download : resumeInv)(r); }
+  else if (b.dataset.doc) { const id = b.dataset.doc; openDoc = openDoc === id ? '' : id; drawHistory(); document.querySelector(`[data-doc="${CSS.escape(id)}"]`)?.focus({ preventScroll: true }); }
+  else if (b.id === 'docsRetry') { docsErr = false; drawHistory(); loadDocs(); }
   else if (b.dataset.rm) { const us = unitsOf(b.dataset.rm); D.units = (D.units || []).filter(u => !us.includes(u)); delete D.counts[b.dataset.rm]; D.order = D.order.filter(c => c !== b.dataset.rm); saveDraft(); drawScan(); }
-  else if (b.id === 'reset') ask('<h2>Сбросить демо?</h2><p>Вернутся исходные остатки и примеры броней.</p>', () => { KLAPI.resetDemo(); forget(); route(); }, 'Сбросить');
+  else if (b.id === 'reset') ask('<h2>Сбросить демо?</h2><p>Вернутся исходные остатки и примеры броней.</p>', () => { KLAPI.resetDemo(); docs = null; forget(); route(); }, 'Сбросить');
   else if (b.id === 'retry') route();
   else if (b.id === 'logout' && pend.length) toast('Подожди, изменения ещё сохраняются');
   else if (b.id === 'logout') { KLAPI.setKey(''); forget(); login(); location.reload(); }
